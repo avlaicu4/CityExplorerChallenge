@@ -4,34 +4,91 @@
 
 Final project for the **Mobile App Development** course.
 
+**Version 2.0** adds: user accounts with login, a Room database with two full CRUD features, a reworked live-GPS system, two motion/environment sensors (compass + pedometer) and an AI guide agent built on the Claude API with tool use.
+
 ---
 
 ## Table of Contents
 
-1. [Main Features](#main-features)
-2. [Challenge Generation Algorithm](#challenge-generation-algorithm)
-3. [Challenge Lifecycle](#challenge-lifecycle)
-4. [Architecture](#architecture)
-5. [Technologies and Android APIs](#technologies-and-android-apis)
-6. [External Service: Overpass API](#external-service-overpass-api)
-7. [Data Persistence](#data-persistence)
-8. [Error Handling and Fallbacks](#error-handling-and-fallbacks)
-9. [Build and Run](#build-and-run)
-10. [Possible Improvements](#possible-improvements)
+1. [What's new in 2.0](#whats-new-in-20)
+2. [Main Features](#main-features)
+3. [Challenge Generation Algorithm](#challenge-generation-algorithm)
+4. [Challenge Lifecycle](#challenge-lifecycle)
+5. [Architecture](#architecture)
+6. [Technologies and Android APIs](#technologies-and-android-apis)
+7. [External Services](#external-services)
+8. [Data Persistence](#data-persistence)
+9. [Error Handling and Fallbacks](#error-handling-and-fallbacks)
+10. [Testing](#testing)
+11. [Build and Run](#build-and-run)
+
+---
+
+## What's new in 2.0
+
+### 1. Accounts and login
+- **Register / Login / Logout / Delete account** screens (`auth/`).
+- Passwords are never stored: each user gets a random 16-byte salt and a **PBKDF2-HMAC-SHA256** hash (120 000 iterations), compared in constant time.
+- Validation for username, email, password strength and confirmation, shown per field.
+- Login works with username **or** email; the error message does not reveal whether an account exists.
+- Every challenge, saved place and journal entry belongs to a user (foreign keys with `ON DELETE CASCADE`), so two accounts on the same phone never see each other's data.
+
+### 2. CRUD (Room database)
+| Feature | Create | Read | Update | Delete |
+|---|---|---|---|---|
+| **My places** (`SavedPlacesActivity`, `EditPlaceActivity`) | "+ Add place" form, can fill coordinates from GPS | live list (Room `Flow` + `RecyclerView`) with distance | "Edit" | "Delete" with confirmation |
+| **Challenge journal** (`HistoryActivity`) | "Add journal": 1–5 star rating + impressions | shown on each history card, average in Statistics | "Edit journal" | "Remove note"; "Delete" removes the whole history entry |
+
+Saved places also take part in challenge generation (+20 score) and can be started directly as a challenge.
+
+### 3. GPS, fixed
+Problems in 1.0 and how they are solved:
+
+| Problem in 1.0 | Fix in 2.0 |
+|---|---|
+| Location read only once (`getCurrentLocation`), distance never updated while walking | `LocationTracker.locationUpdates()`: continuous fused updates every 3 s as a `Flow`, collected with `repeatOnLifecycle(STARTED)` so GPS stops in background |
+| GPS switched off → silent jump to Kraków | `PermissionGate` checks location settings with `SettingsClient` and shows the system "Turn on location" dialog (`ResolvableApiException`) |
+| Only `ACCESS_FINE_LOCATION` requested; "approximate only" (Android 12+) was treated as denied | Requests FINE + COARSE, works with approximate location and warns the user |
+| Accuracy ignored: a ±300 m fix could validate a 150 m challenge | `CompletionRules`: completion requires distance ≤ 150 m **and** accuracy ≤ 50 m |
+| User had to press "Check completion" | Auto-completion as soon as a valid fix is inside the zone (button still available, with explicit reasons) |
+| Map reloaded the whole WebView on every update | Page loaded once; the user marker, accuracy circle and line move via `evaluateJavascript` |
+| Demo coordinates could complete challenges | Demo/fallback positions are labelled and can never complete a challenge |
+| Tie-break bug: on equal score the **farther** place was chosen | Comparator fixed and covered by a unit test |
+
+### 4. Sensors
+- **Compass** (`sensors/CompassSensor.kt`): `TYPE_ROTATION_VECTOR` (fallback: accelerometer + magnetometer with `getRotationMatrix`), low-pass filtering with correct 359°→0° wrap-around, correction for magnetic declination (`GeomagneticField`), calibration hint when the magnetometer is unreliable. On the map an arrow points toward the target.
+- **Pedometer** (`sensors/StepCounter.kt`): `TYPE_STEP_COUNTER` with the `ACTIVITY_RECOGNITION` permission. The counter value is stored when a challenge starts; steps are shown live on the map and saved on completion (History + Statistics). Reboots are detected.
+
+### 5. AI City Guide (agent)
+- `agent/ExplorerAgent.kt` implements an **agentic loop** on the Claude Messages API: the model can call app tools, the app executes them and returns the results, until the model gives a final answer (max 6 steps).
+- Tools (`agent/ExplorerTools.kt`), all scoped to the logged-in user:
+
+| Tool | What it does |
+|---|---|
+| `get_user_location` | current GPS fix + accuracy (or demo flag) |
+| `search_nearby_places` | real OpenStreetMap places + saved places, optional category/radius, marks places already completed |
+| `get_explorer_profile` | statistics, favourite category, recent places, active challenge |
+| `list_saved_places` | the user's "My places" |
+| `save_place` | creates a saved place (CRUD through the agent) |
+| `start_challenge` | starts a challenge to a place the agent found (only after the user agrees) |
+
+- The chat screen shows which tools the guide used, and an "Open map" button when it started a challenge.
+- The API key is read from `local.properties` into `BuildConfig` (never committed). Without a key the screen explains how to add one.
 
 ---
 
 ## Main Features
 
 ### Location
-- Runtime permission handling for `ACCESS_FINE_LOCATION` using the Activity Result API.
-- Current location obtained with the **Google Fused Location Provider** (`PRIORITY_HIGH_ACCURACY`).
-- Fallback to Krakow demo coordinates when permission is denied or no GPS fix is available (useful on emulators).
+- Runtime permissions (fine + coarse location, physical activity) with the Activity Result API, plus the system dialog to turn location services on.
+- Live position from the **Google Fused Location Provider** (`PRIORITY_HIGH_ACCURACY`, updates every 3 s), each reading with its accuracy.
+- Labelled demo location (Kraków) only when location is unavailable; it can never complete a challenge.
 
 ### Automatic challenge generation
 - The user never types a challenge: the app builds one from **real places around the user**.
 - Places are fetched live from OpenStreetMap and mapped into **7 categories**: Food, Nature / Sport, Culture, History, Shopping, Learning, Local discovery.
-- A **scoring engine** with 8 rules picks the most suitable place (see [algorithm](#challenge-generation-algorithm)).
+- The user's **saved places** are mixed into the candidates.
+- A **scoring engine** with 9 rules picks the most suitable place (see [algorithm](#challenge-generation-algorithm)).
 - **Three difficulty levels** that scale with user progress: *Easy* → *Balanced* → *Explorer*.
 - Each challenge stores the **reasons why it was chosen**, displayed on the Challenge Details screen (explainable recommendation).
 
@@ -41,21 +98,21 @@ Final project for the **Mobile App Development** course.
 
 ### Map and GPS completion check
 - Interactive map built with **Leaflet.js + OpenStreetMap tiles** inside a `WebView`.
-- Shows the user's position, the target, and a line between them; the map auto-fits both points.
-- Live distance and coordinates displayed under the map, together with the location source (real GPS or demo).
-- **Completion is verified by GPS**: the challenge is marked as completed only if the user is within **150 m** of the target. Distance is computed with the **Haversine formula**.
+- Shows the moving user dot with its accuracy circle, the target, the 150 m completion zone and a line between them.
+- Live distance, GPS quality chip (±m), coordinates, location source, compass arrow and step count.
+- **Completion is verified by GPS**: automatically when the user is within **150 m** of the target with accuracy ≤ 50 m. Distance is computed with the **Haversine formula**.
 
 ### Challenge expiration
 - Every challenge expires **24 hours** after it was generated.
 - Expired challenges are moved to history with the status *Expired*, and a dedicated dialog invites the user to generate a new one.
 
 ### History and statistics
-- **History** screen listing completed and expired challenges with date, category and status (colour-coded cards).
-- **Statistics** screen: total completed challenges, challenges completed today, total explored distance, breakdown per category, and most explored category.
+- **History** screen (RecyclerView) listing completed and expired challenges with date, category, steps and status (colour-coded cards), each with an editable journal.
+- **Statistics** screen: total completed challenges, completed today, total explored distance, steps walked, average journal rating, breakdown per category, and most explored category.
 - Home screen progress card: completed today and total.
 
 ### User interface
-- **6 activities** (Welcome, Home, Map, Challenge Details, History, Statistics) and **3 custom dialogs** (Category Preference, Challenge Completed, Challenge Expired).
+- **11 activities** (Welcome, Login, Register, Home, Map, Challenge Details, History, Statistics, My places, Edit place, AI Guide) and custom dialogs (Category Preference, Challenge Completed, Challenge Expired, Journal).
 - Custom drawables (rounded cards, coloured buttons) and day/night themes.
 
 ---
@@ -73,6 +130,7 @@ Implemented in `ChallengeEngine.kt`. Every nearby place receives a numeric score
 | Category differs from the last completed category | **+18** (otherwise −15) |
 | Category matches the current time of day | **+16** |
 | Category matches the user's selected preference | **+120** |
+| Place is one of the user's saved places | **+20** |
 | Distance ≤ 500 m / ≤ 1 km | **+18** / **+10** |
 
 **Time-of-day preferences**
@@ -120,28 +178,34 @@ COMPLETED        │               EXPIRED
 
 ```
 app/src/main/java/com/example/cityexplorerchallenge/
-├── WelcomeActivity.kt          Entry screen (launcher activity)
-├── MainActivity.kt             Home: permissions, location, challenge generation, dialogs
-├── MapActivity.kt              Leaflet map, live distance, GPS completion check
+├── WelcomeActivity.kt          Entry screen (launcher) → Login or Home
+├── MainActivity.kt             Home: challenge generation, dialogs, account menu
+├── MapActivity.kt              Live GPS map, compass arrow, step counter, auto-completion
 ├── ChallengeDetailsActivity.kt Explains why the challenge was generated
-├── HistoryActivity.kt          Completed / expired challenges
-├── StatisticsActivity.kt       Aggregated statistics
-├── OverpassPlacesClient.kt     Network layer: Overpass query, JSON parsing, category mapping
-├── ChallengeEngine.kt          Business logic: scoring and challenge creation
-├── ChallengeStorage.kt         Persistence layer (SharedPreferences + JSON)
-└── ChallengeModels.kt          Data classes (Place, Challenge), JSON serialisation,
-                                Haversine distance, formatting helpers
+├── HistoryActivity.kt          History list + journal CRUD
+├── StatisticsActivity.kt       Aggregated statistics (distance, steps, ratings…)
+├── ChallengeStarter.kt         Creates/starts challenges (algorithm, saved place, AI)
+├── ChallengeEngine.kt          Business logic: scoring (pure Kotlin, unit tested)
+├── ChallengeModels.kt          Place, Challenge, categories, Haversine, bearing
+├── OverpassPlacesClient.kt     Network layer: Overpass query + parsing
+├── SystemBars.kt               Edge-to-edge insets (status bar / keyboard)
+├── auth/                       Login, Register, SessionManager, PBKDF2 hashing, validation
+├── data/                       Room: entities, DAOs, AppDatabase, ChallengeRepository
+├── location/                   LocationTracker (live GPS), PermissionGate, CompletionRules
+├── sensors/                    CompassSensor, StepCounter
+├── places/                     My places CRUD: list + add/edit form + validation
+└── agent/                      AI guide: agent loop, Claude API client, tools, chat UI
 ```
 
 The code separates three responsibilities:
 - **Network layer** – `OverpassPlacesClient` (no Android UI dependencies).
 - **Logic layer** – `ChallengeEngine` (pure Kotlin, independent of Android, easy to test).
-- **Data layer** – `ChallengeStorage` and the models in `ChallengeModels`.
+- **Data layer** – Room (`data/`) behind `ChallengeRepository`, plus the models in `ChallengeModels`.
 
 Activities handle only UI and the user flow.
 
 **Data flow when generating a challenge:**
-`MainActivity` → Fused Location → `OverpassPlacesClient` (background, `Dispatchers.IO`) → `ChallengeEngine.generate()` (with history and recent suggestions from `ChallengeStorage`) → `ChallengeStorage.saveActiveChallenge()` → UI update.
+`MainActivity` → `PermissionGate` (permission + location settings) → `ChallengeStarter`: `LocationTracker.getBestLocation()` → `OverpassPlacesClient` (`Dispatchers.IO`) + saved places from Room → `ChallengeEngine.generate()` → step-counter baseline → `ChallengeRepository.saveActiveChallenge()` → UI update.
 
 ---
 
@@ -149,26 +213,30 @@ Activities handle only UI and the user flow.
 
 | Area | Used |
 |---|---|
-| Language | Kotlin |
+| Language | Kotlin (AGP 9 built-in Kotlin) |
 | Min / Target SDK | 34 / 36 |
-| UI | XML layouts, ConstraintLayout, Material Components, custom drawables and dialogs |
-| Location | Google Play Services – Fused Location Provider |
-| Networking | OkHttp 4.12 |
-| Concurrency | Kotlin Coroutines, `lifecycleScope`, `Dispatchers.IO` |
-| Maps | Leaflet.js 1.9.4 + OpenStreetMap tiles in `WebView` (JavaScript enabled) |
-| Persistence | SharedPreferences with manual JSON serialisation (`org.json`) |
-| Permissions | Activity Result API (`RequestPermission`) |
-| Navigation | Explicit `Intent`s between activities |
+| UI | XML layouts, RecyclerView + ListAdapter/DiffUtil, Material Components (TextInputLayout, FAB), custom drawables and dialogs |
+| Database | Room 2.8 (KSP) – 4 tables, foreign keys, `Flow` queries, `@Relation` |
+| Security | PBKDF2-HMAC-SHA256 password hashing, per-user data isolation |
+| Location | Fused Location Provider: continuous updates, `CurrentLocationRequest`, `SettingsClient` |
+| Sensors | Rotation vector / accelerometer + magnetometer (compass), step counter (pedometer) |
+| Networking | OkHttp 4.12 (Overpass API, Claude API) |
+| AI | Claude Messages API with tool use (agentic loop) |
+| Concurrency | Coroutines, `Flow`, `callbackFlow`, `lifecycleScope`, `repeatOnLifecycle` |
+| Maps | Leaflet.js 1.9.4 + OpenStreetMap tiles in `WebView`, updated through `evaluateJavascript` |
+| Testing | JUnit 4, kotlinx-coroutines-test (31 local unit tests) |
 
-**Permissions:** `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `INTERNET`.
+**Permissions:** `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACTIVITY_RECOGNITION`, `INTERNET`.
 
 ---
 
-## External Service: Overpass API
+## External Services
+
+### Overpass API
 
 Endpoint: `https://overpass-api.de/api/interpreter` (public, no API key required).
 
-The app sends one Overpass QL query requesting **named nodes and ways** within **1600 m** of the user, for the OSM keys `amenity`, `tourism`, `leisure`, `historic` and `shop` (max. 60 results, `out center` for ways).
+The app sends one Overpass QL query requesting **named nodes and ways** within **1600 m** (configurable up to 3 km for the AI guide) of the user, for the OSM keys `amenity`, `tourism`, `leisure`, `historic` and `shop` (max. 60 results, `out center` for ways).
 
 The JSON response is parsed manually:
 - coordinates are taken from the node or from the way's centre;
@@ -176,20 +244,24 @@ The JSON response is parsed manually:
 - the type is mapped to one of the 7 app categories;
 - duplicates are removed and places are sorted by distance.
 
+### Claude API (AI guide)
+
+`POST https://api.anthropic.com/v1/messages` with the model from `BuildConfig.CLAUDE_MODEL` (default `claude-haiku-5-5`), the tool definitions and the conversation. Errors from the API are shown in the chat; the conversation is rolled back so it stays valid.
+
 ---
 
 ## Data Persistence
 
-All data is stored locally in `SharedPreferences` (`CityExplorerPrefs`) as JSON:
+Room database `city_explorer.db`:
 
-| Key | Content |
-|---|---|
-| `ACTIVE_CHALLENGE` | Current challenge (all fields + reasoning) |
-| `CHALLENGE_HISTORY` | List of completed and expired challenges |
-| `RECENT_SUGGESTIONS` | Last 6 suggested place names (anti-repetition) |
-| `CONSECUTIVE_SKIPS` | Skip counter for the preference dialog |
+| Table | Content | Relations |
+|---|---|---|
+| `users` | username, email (both unique), password hash, salt | – |
+| `challenges` | active / completed / expired challenges, reasoning, steps, source (algorithm, saved place, AI guide) | `userId` → users (cascade) |
+| `saved_places` | user's own places (name, category, coordinates, note) | `userId` → users (cascade) |
+| `journal_entries` | rating 1–5 + impressions, one per challenge | `challengeId` → challenges (cascade) |
 
-Data survives app restarts; parsing errors are handled safely with `runCatching`.
+Small UI counters (recent suggestions for anti-repetition, skip counter) stay in per-user `SharedPreferences`; the session stores only the logged-in user id.
 
 ---
 
@@ -199,32 +271,44 @@ The app is designed to always remain usable:
 
 | Situation | Behaviour |
 |---|---|
-| Location permission denied | Uses Krakow demo coordinates |
-| No GPS fix / location failure | Uses Krakow demo coordinates |
-| Network or Overpass error | Generates the challenge from a built-in list of demo places |
-| No places found | Shows an empty state with a clear message |
-| Challenge older than 24 h | Moves it to history as *Expired* and shows a dialog |
+| Location permission denied | Demo location (Kraków), clearly labelled; cannot complete challenges |
+| Only approximate location allowed | Works, warns the user; completion blocked by the accuracy rule |
+| Location services off | System dialog to turn them on; otherwise demo mode |
+| Weak GPS fix | Status chip shows ±accuracy; completion waits for ≤ 50 m |
+| Network or Overpass error | Challenge generated from the user's saved places |
+| No places found | Empty state with a clear message |
+| No compass / step sensor | Hidden arrow / explanatory text, rest of the app unaffected |
+| Missing Claude API key or API error | Explanation in the chat screen |
+| Challenge older than 24 h | Moved to history as *Expired*, dialog offers a new one |
 
 Each case is communicated to the user through a Toast message.
+
+---
+
+## Testing
+
+Local unit tests (`app/src/test`, run with `./gradlew testDebugUnitTest` or right-click → Run in Android Studio):
+
+- `ChallengeEngineTest` – scoring, preferred category, anti-repetition, saved-place bonus, tie-break, difficulty, time of day
+- `GeoMathTest` – Haversine, bearing, cardinal directions, compass arrow and smoothing, step difference
+- `CompletionRulesTest` – radius, accuracy, demo location, steps on completion, 24 h expiration
+- `AuthAndValidationTest` – PBKDF2 hashing (salt, verification), username/email/password rules, coordinate validation
+- `ExplorerAgentTest` – agent loop with a fake API: tool execution, tool errors, rollback on API failure, step limit
 
 ---
 
 ## Build and Run
 
 1. Clone the repository and open it in **Android Studio**.
-2. Select an emulator or a physical device running **Android 14 (API 34)** or newer.
-3. Run the `app` configuration.
-4. Allow location permission when prompted.
-5. Tap **New Challenge** to generate a challenge, then **Open Map** to navigate and check completion.
+2. *(For the AI guide)* add your key to `local.properties` in the project root (this file is git-ignored):
+   ```
+   CLAUDE_API_KEY=sk-ant-...
+   # optional: CLAUDE_MODEL=claude-sonnet-5-5
+   ```
+3. Sync Gradle and run the `app` configuration on Android 14 (API 34) or newer.
+4. Create an account, allow location (precise) and physical activity.
+5. Tap **New Challenge**, then **Open Map** and walk; the challenge completes automatically inside the green zone.
 
-**Testing on an emulator:** set a custom location from *Extended Controls → Location*. To test completion, move the emulator location close to the target coordinates shown on the map screen. Without a GPS location, the app automatically uses Krakow demo coordinates.
+**Testing on an emulator:** set a location in *Extended Controls → Location* (or play a GPX route to see live updates). Move it inside the 150 m zone to see auto-completion. Use *Extended Controls → Virtual sensors* to rotate the device and test the compass. The emulator has no real step counter, so steps show as unavailable there; test the pedometer on a physical phone.
 
----
-
-## Possible Improvements
-
-- Migrate to MVVM with `ViewModel` and a Room database.
-- Unit tests for `ChallengeEngine` and the distance calculation.
-- `RecyclerView` for the history list.
-- Walking routes instead of a straight line on the map.
-- Move all UI texts to `strings.xml` for localisation.
+> Note: the API key is embedded in the APK at build time, which is fine for a course project. A production app would call the API through its own backend.

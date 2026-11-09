@@ -17,14 +17,46 @@
             android:paddingEnd="20dp"
             android:paddingBottom="160dp">
 
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="18dp"
-                android:text="City Explorer Challenge"
-                android:textColor="@color/app_text"
-                android:textSize="28sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="City Explorer Challenge"
+                        android:textColor="@color/app_text"
+                        android:textSize="26sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvGreeting"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Hi, explorer!"
+                        android:textColor="@color/app_muted_text" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnAccount"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/btn_pink_outline"
+                    android:backgroundTint="@null"
+                    android:minHeight="40dp"
+                    android:text="Account"
+                    android:textAllCaps="false"
+                    android:textColor="@color/app_text" />
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/panelChallenge"
@@ -129,6 +161,37 @@
                 android:text="Why this challenge?"
                 android:textAllCaps="false"
                 android:textColor="@color/app_text" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnSavedPlaces"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/btn_pink_outline"
+                    android:backgroundTint="@null"
+                    android:text="My places"
+                    android:textAllCaps="false"
+                    android:textColor="@color/app_text" />
+
+                <Button
+                    android:id="@+id/btnAiGuide"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/btn_orange"
+                    android:backgroundTint="@null"
+                    android:text="AI Guide"
+                    android:textAllCaps="false"
+                    android:textColor="@color/white" />
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/panelProgress"

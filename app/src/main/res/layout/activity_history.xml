@@ -12,17 +12,29 @@
         android:text="Challenge History"
         android:textColor="@color/app_text"
         android:textSize="24sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="16dp" />
+        android:textStyle="bold" />
 
-    <ScrollView
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:text="Add a rating and impressions to every finished challenge."
+        android:textColor="@color/app_muted_text" />
+
+    <TextView
+        android:id="@+id/tvHistoryEmpty"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_challenge_card"
+        android:padding="18dp"
+        android:text="No completed challenges yet.\nOpen the map and complete your first target."
+        android:textColor="@color/app_text"
+        android:visibility="gone" />
 
-        <LinearLayout
-            android:id="@+id/historyContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical" />
-    </ScrollView>
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvHistory"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:paddingBottom="24dp" />
 </LinearLayout>

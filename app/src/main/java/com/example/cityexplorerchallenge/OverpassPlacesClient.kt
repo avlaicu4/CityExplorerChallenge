@@ -4,24 +4,30 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 class OverpassPlacesClient {
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
 
-    fun fetchNearbyPlaces(latitude: Double, longitude: Double): List<Place> {
+    /** Blocking network call: always invoke from Dispatchers.IO. */
+    fun fetchNearbyPlaces(latitude: Double, longitude: Double, radiusMeters: Int = DEFAULT_RADIUS_METERS): List<Place> {
+        val r = radiusMeters.coerceIn(100, MAX_RADIUS_METERS)
         val query = """
             [out:json][timeout:25];
             (
-              node(around:1600,$latitude,$longitude)["name"]["amenity"];
-              node(around:1600,$latitude,$longitude)["name"]["tourism"];
-              node(around:1600,$latitude,$longitude)["name"]["leisure"];
-              node(around:1600,$latitude,$longitude)["name"]["historic"];
-              node(around:1600,$latitude,$longitude)["name"]["shop"];
-              way(around:1600,$latitude,$longitude)["name"]["amenity"];
-              way(around:1600,$latitude,$longitude)["name"]["tourism"];
-              way(around:1600,$latitude,$longitude)["name"]["leisure"];
-              way(around:1600,$latitude,$longitude)["name"]["historic"];
-              way(around:1600,$latitude,$longitude)["name"]["shop"];
+              node(around:$r,$latitude,$longitude)["name"]["amenity"];
+              node(around:$r,$latitude,$longitude)["name"]["tourism"];
+              node(around:$r,$latitude,$longitude)["name"]["leisure"];
+              node(around:$r,$latitude,$longitude)["name"]["historic"];
+              node(around:$r,$latitude,$longitude)["name"]["shop"];
+              way(around:$r,$latitude,$longitude)["name"]["amenity"];
+              way(around:$r,$latitude,$longitude)["name"]["tourism"];
+              way(around:$r,$latitude,$longitude)["name"]["leisure"];
+              way(around:$r,$latitude,$longitude)["name"]["historic"];
+              way(around:$r,$latitude,$longitude)["name"]["shop"];
             );
             out center 60;
         """.trimIndent()
@@ -84,7 +90,7 @@ class OverpassPlacesClient {
         }
     }
 
-    private fun categoryFor(rawType: String): String {
+    internal fun categoryFor(rawType: String): String {
         return when (rawType) {
             "cafe", "restaurant", "fast_food", "bar", "pub", "bakery", "confectionery" -> "Food"
             "park", "garden", "playground", "nature_reserve", "pitch", "sports_centre" -> "Nature / Sport"
@@ -94,5 +100,10 @@ class OverpassPlacesClient {
             "library", "university", "college", "school" -> "Learning"
             else -> "Local discovery"
         }
+    }
+
+    companion object {
+        const val DEFAULT_RADIUS_METERS = 1600
+        const val MAX_RADIUS_METERS = 3000
     }
 }

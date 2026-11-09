@@ -9,7 +9,8 @@ class ChallengeEngine {
         places: List<Place>,
         history: List<Challenge>,
         recentSuggestedPlaceNames: Set<String> = emptySet(),
-        preferredCategory: String? = null
+        preferredCategory: String? = null,
+        hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     ): Challenge? {
         if (places.isEmpty()) return null
 
@@ -23,7 +24,7 @@ class ChallengeEngine {
         val recentlyCompletedNames = completed.take(5).map { it.targetPlaceName.lowercase() }.toSet()
         val completedCategories = completed.map { it.category }.toSet()
         val lastCategory = completed.firstOrNull()?.category
-        val preferredTimeCategories = preferredCategoriesForCurrentTime()
+        val preferredTimeCategories = preferredCategoriesForHour(hourOfDay)
         val completionCount = completed.size
         val maxDistance = when {
             completionCount >= 10 -> 1600
@@ -85,6 +86,11 @@ class ChallengeEngine {
                 reasons.add("matches your selected category preference")
             }
 
+            if (place.isSavedPlace) {
+                score += 20
+                reasons.add("this is one of your saved places")
+            }
+
             if (place.distanceMeters <= 500) {
                 score += 18
                 reasons.add("very close destination for a quick exploration")
@@ -97,14 +103,67 @@ class ChallengeEngine {
         }
 
         val selected = scoredPlaces.maxWithOrNull(
-            compareBy<ScoredPlace> { it.score }.thenByDescending { -it.place.distanceMeters }
+            // On equal score the closer place wins (maxWith picks the "largest" element).
+            compareBy<ScoredPlace> { it.score }.thenByDescending { it.place.distanceMeters }
         ) ?: return null
 
-        return selected.toChallenge(userLatitude, userLongitude, completed.size)
+        val source = if (selected.place.isSavedPlace) Challenge.SOURCE_SAVED_PLACE else Challenge.SOURCE_ALGORITHM
+        return buildChallenge(
+            selected.place,
+            userLatitude,
+            userLongitude,
+            completed.size,
+            selected.reasons.take(5),
+            source
+        )
     }
 
-    private fun preferredCategoriesForCurrentTime(): Set<String> {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    /**
+     * Builds a challenge for one specific place. Used by the scoring algorithm,
+     * by "Start challenge" on a saved place and by the AI guide.
+     */
+    fun buildChallenge(
+        place: Place,
+        userLatitude: Double,
+        userLongitude: Double,
+        completedCount: Int,
+        reasons: List<String>,
+        source: String
+    ): Challenge {
+        val difficulty = difficultyFor(completedCount)
+        val title = when (place.category) {
+            Categories.FOOD -> "Find a local food spot: ${place.name}"
+            Categories.NATURE -> "Reach a green or active place: ${place.name}"
+            Categories.CULTURE -> "Discover a cultural place: ${place.name}"
+            Categories.HISTORY -> "Visit a historical point: ${place.name}"
+            Categories.SHOPPING -> "Explore a local shopping place: ${place.name}"
+            Categories.LEARNING -> "Find a learning place: ${place.name}"
+            else -> "Explore ${place.name}"
+        }
+
+        return Challenge(
+            title = title,
+            description = "$difficulty challenge: go to ${place.name}, about ${formatDistance(place.distanceMeters)} away.",
+            category = place.category,
+            targetPlaceName = place.name,
+            rawPlaceType = place.rawType,
+            targetLatitude = place.latitude,
+            targetLongitude = place.longitude,
+            userLatitude = userLatitude,
+            userLongitude = userLongitude,
+            distanceMeters = place.distanceMeters,
+            reasoning = reasons,
+            source = source
+        )
+    }
+
+    fun difficultyFor(completedCount: Int): String = when {
+        completedCount >= 10 -> "Explorer"
+        completedCount >= 5 -> "Balanced"
+        else -> "Easy"
+    }
+
+    internal fun preferredCategoriesForHour(hour: Int): Set<String> {
         return when (hour) {
             in 6..10 -> setOf("Food", "Nature / Sport")
             in 11..14 -> setOf("Food", "Culture")
@@ -121,36 +180,5 @@ class ChallengeEngine {
         val place: Place,
         val score: Int,
         val reasons: List<String>
-    ) {
-        fun toChallenge(userLatitude: Double, userLongitude: Double, completedCount: Int): Challenge {
-            val difficulty = when {
-                completedCount >= 10 -> "Explorer"
-                completedCount >= 5 -> "Balanced"
-                else -> "Easy"
-            }
-            val title = when (place.category) {
-                "Food" -> "Find a local food spot: ${place.name}"
-                "Nature / Sport" -> "Reach a green or active place: ${place.name}"
-                "Culture" -> "Discover a cultural place: ${place.name}"
-                "History" -> "Visit a historical point: ${place.name}"
-                "Shopping" -> "Explore a local shopping place: ${place.name}"
-                "Learning" -> "Find a learning place: ${place.name}"
-                else -> "Explore ${place.name}"
-            }
-
-            return Challenge(
-                title = title,
-                description = "$difficulty challenge: go to ${place.name}, about ${formatDistance(place.distanceMeters)} away.",
-                category = place.category,
-                targetPlaceName = place.name,
-                rawPlaceType = place.rawType,
-                targetLatitude = place.latitude,
-                targetLongitude = place.longitude,
-                userLatitude = userLatitude,
-                userLongitude = userLongitude,
-                distanceMeters = place.distanceMeters,
-                reasoning = reasons.take(5)
-            )
-        }
-    }
+    )
 }
