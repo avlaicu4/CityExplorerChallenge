@@ -46,7 +46,7 @@ class ExplorerTools(
         ),
         ToolSpec(
             "search_nearby_places",
-            "Search real places around the user (OpenStreetMap + the user's saved places), sorted by " +
+            "Search real places around the user (OpenStreetMap, Wikipedia landmarks and the user's saved places), sorted by " +
                 "distance. Each result has a place_id usable with start_challenge and a " +
                 "completed_before flag.",
             listOf(

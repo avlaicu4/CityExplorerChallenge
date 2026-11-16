@@ -240,7 +240,11 @@ Activities handle only UI and the user flow.
 
 ### Overpass API
 
-Endpoint: `https://overpass-api.de/api/interpreter` (public, no API key required).
+Endpoints (public, no API key): `overpass-api.de`, `overpass.kumi.systems`, `maps.mail.ru`, `overpass.private.coffee`. They are all asked in parallel and the first valid answer wins, because public Overpass servers are often overloaded (HTTP 502/504, timeouts). Results are cached for 10 minutes per area.
+
+### Wikipedia GeoSearch (second place source)
+
+`https://{en,ro}.wikipedia.org/w/api.php?action=query&list=geosearch` returns Wikipedia articles with coordinates near the user (museums, churches, squares, parks, monuments). It runs in parallel with Overpass; the category is guessed from the title (English, Romanian, Polish keywords) and both sources are merged without duplicates. If Overpass does not answer within 15 s, the challenge is generated from Wikipedia + saved places.
 
 The app sends one Overpass QL query requesting **named nodes and ways** within **1600 m** (configurable up to 3 km for the AI guide) of the user, for the OSM keys `amenity`, `tourism`, `leisure`, `historic` and `shop` (max. 60 results, `out center` for ways).
 

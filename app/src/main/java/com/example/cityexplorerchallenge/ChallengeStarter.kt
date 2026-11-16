@@ -8,7 +8,12 @@ import com.example.cityexplorerchallenge.location.LocationFix
 import com.example.cityexplorerchallenge.location.LocationTracker
 import com.example.cityexplorerchallenge.sensors.StepCounter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import com.example.cityexplorerchallenge.places.WikipediaPlaces
+import com.example.cityexplorerchallenge.places.WikipediaPlacesClient
 
 /**
  * Creates and starts challenges. Shared by the Home screen (scoring algorithm),
@@ -20,6 +25,7 @@ class ChallengeStarter(context: Context, userId: String) {
     private val tracker = LocationTracker(context)
     private val stepCounter = StepCounter(context)
     private val placesClient = OverpassPlacesClient()
+    private val wikipediaClient = WikipediaPlacesClient()
     private val engine = ChallengeEngine()
 
     data class Result(
@@ -32,11 +38,31 @@ class ChallengeStarter(context: Context, userId: String) {
     /** Real GPS if possible; the demo location only as a clearly flagged last resort. */
     suspend fun currentLocation(): LocationFix = tracker.getBestLocation() ?: LocationFix.demo()
 
-    /** Places around [fix]: OpenStreetMap + the user's own saved places. */
+    /**
+     * Places around [fix] from three sources:
+     *  - OpenStreetMap (Overpass): most detailed (cafés, shops...), but public servers are often overloaded,
+     *    so it gets a time budget;
+     *  - Wikipedia GeoSearch: landmarks (museums, churches, squares, parks), fast and reliable;
+     *  - the user's own saved places (Firestore).
+     * The online sources run in parallel and are merged without duplicates.
+     */
     suspend fun nearbyPlaces(fix: LocationFix, radiusMeters: Int = OverpassPlacesClient.DEFAULT_RADIUS_METERS): Pair<List<Place>, Boolean> {
-        val online = withContext(Dispatchers.IO) {
-            runCatching { placesClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }
-        }.getOrNull()
+        val online: List<Place>? = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val wikipedia = async {
+                    runCatching { wikipediaClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }.getOrNull()
+                }
+                val budget = if (OverpassPlacesClient.recentlyFailed()) 3_000L else OSM_BUDGET_MILLIS
+                val osm = withTimeoutOrNull(budget) {
+                    runCatching { placesClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }.getOrNull()
+                }
+                val wiki = wikipedia.await()
+                when {
+                    osm != null && wiki != null -> WikipediaPlaces.merge(osm, wiki)
+                    else -> osm ?: wiki
+                }
+            }
+        }
         val saved = runCatching { savedPlaces.getAll() }.getOrDefault(emptyList())
             .map { it.toPlace(fix.latitude, fix.longitude) }
             .filter { it.distanceMeters <= radiusMeters }
@@ -55,7 +81,7 @@ class ChallengeStarter(context: Context, userId: String) {
                 fix = location,
                 onlinePlacesLoaded = online,
                 errorMessage = if (online) "No named places found within 1.6 km." else
-                    "Could not reach OpenStreetMap. Check your internet or add places in \"My places\"."
+                    "Could not reach OpenStreetMap or Wikipedia. Check your internet or add places in \"My places\"."
             )
         }
 
@@ -106,4 +132,9 @@ class ChallengeStarter(context: Context, userId: String) {
             longitude = lon,
             distanceMeters = distanceBetweenMeters(fix.latitude, fix.longitude, lat, lon)
         )
+
+    companion object {
+        /** How long to wait for OpenStreetMap before using only Wikipedia + saved places. */
+        private const val OSM_BUDGET_MILLIS = 15_000L
+    }
 }

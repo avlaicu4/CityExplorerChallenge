@@ -5,18 +5,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 class OverpassPlacesClient {
     private val client = OkHttpClient.Builder()
@@ -56,7 +49,12 @@ class OverpassPlacesClient {
                 requests.joinAll()
                 firstSuccess.completeExceptionally(lastError ?: IllegalStateException("No Overpass server available"))
             }
-            val result = firstSuccess.await()
+            val result = try {
+                firstSuccess.await()
+            } catch (e: Exception) {
+                lastFailureMillis = System.currentTimeMillis()
+                throw e
+            }
             coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() } // stop the slower servers
             result
         }
@@ -101,7 +99,7 @@ class OverpassPlacesClient {
         val request = Request.Builder()
             .url(endpoint)
             .post(FormBody.Builder().add("data", query).build())
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", APP_USER_AGENT)
             .header("Accept", "application/json")
             .header("Accept-Language", "en-US,en;q=0.9")
             .build()
@@ -188,8 +186,6 @@ class OverpassPlacesClient {
 
         private const val TAG = "OverpassPlacesClient"
         private const val CACHE_MILLIS = 10 * 60 * 1000L
-        private const val USER_AGENT =
-            "CityExplorerChallenge/2.1 (Android student project; +https://github.com/avlaicu4/cityexplorerchallenge)"
 
         /** Public Overpass servers, all asked at the same time. */
         private val ENDPOINTS = listOf(
@@ -199,20 +195,14 @@ class OverpassPlacesClient {
             "https://overpass.private.coffee/api/interpreter"
         )
 
+        @Volatile
+        private var lastFailureMillis = 0L
+
+        /** True if every Overpass server failed in the last 2 minutes (no point waiting long again). */
+        fun recentlyFailed(): Boolean = System.currentTimeMillis() - lastFailureMillis < 2 * 60_000L
+
         /** Shared by all screens (Home, AI guide), so one search serves both. */
         @Volatile
         private var cache: CacheEntry? = null
     }
-}
-
-/** OkHttp call as a cancellable suspend function: cancelling the coroutine cancels the HTTP request. */
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { continuation ->
-    continuation.invokeOnCancellation { cancel() }
-    enqueue(object : Callback {
-        override fun onResponse(call: Call, response: Response) =
-            continuation.resume(response) { _ -> response.close() } // close it if nobody waits anymore
-        override fun onFailure(call: Call, e: IOException) {
-            if (continuation.isActive) continuation.resumeWithException(e)
-        }
-    })
 }
