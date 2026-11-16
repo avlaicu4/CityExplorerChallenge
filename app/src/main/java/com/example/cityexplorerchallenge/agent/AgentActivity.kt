@@ -25,6 +25,7 @@ import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
 import com.example.cityexplorerchallenge.location.LocationTracker
 import com.example.cityexplorerchallenge.location.PermissionGate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /** Chat screen for the AI City Guide (Gemini through Firebase AI Logic + app tools). */
 class AgentActivity : AppCompatActivity() {
@@ -102,6 +103,17 @@ class AgentActivity : AppCompatActivity() {
 
     companion object {
         private const val STATUS_IDLE = "Gemini via Firebase AI Logic · uses your real places"
+        private const val AGENT_TIMEOUT_MILLIS = 120_000L
+
+        private fun progressLabel(tool: String): String = when (tool) {
+            "get_user_location" -> "Reading your GPS position…"
+            "search_nearby_places" -> "Searching OpenStreetMap…"
+            "get_explorer_profile" -> "Checking your statistics…"
+            "list_saved_places" -> "Reading My places…"
+            "save_place" -> "Saving the place…"
+            "start_challenge" -> "Starting the challenge…"
+            else -> "Working…"
+        }
     }
 
     private fun greet() {
@@ -128,11 +140,13 @@ class AgentActivity : AppCompatActivity() {
         sendButton.isEnabled = false
         findViewById<View>(R.id.suggestionsScroll).visibility = View.GONE
         addMessage(ChatMessage(ChatMessage.Role.USER, text))
-        status.text = "Thinking and checking the map…"
+        status.text = "Asking Gemini…"
 
         lifecycleScope.launch {
             try {
-                val reply = agent.send(text)
+                val reply = withTimeout(AGENT_TIMEOUT_MILLIS) {
+                    agent.send(text) { tool -> status.text = progressLabel(tool) }
+                }
                 addMessage(ChatMessage(ChatMessage.Role.ASSISTANT, reply.text, toolLabels(reply.toolsUsed)))
             } catch (e: Exception) {
                 addMessage(

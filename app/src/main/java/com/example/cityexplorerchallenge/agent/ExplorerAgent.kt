@@ -1,5 +1,6 @@
 package com.example.cityexplorerchallenge.agent
 
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /** Description of one app function the AI may call (independent of the AI provider). */
@@ -65,7 +66,8 @@ class ExplorerAgent(
 ) {
     data class Reply(val text: String, val toolsUsed: List<String>)
 
-    suspend fun send(userText: String): Reply {
+    /** [onToolCall] is called before each tool runs, so the UI can show what the guide is doing. */
+    suspend fun send(userText: String, onToolCall: (String) -> Unit = {}): Reply {
         backend.checkpoint()
         try {
             val toolsUsed = mutableListOf<String>()
@@ -77,8 +79,12 @@ class ExplorerAgent(
                 }
                 val results = turn.calls.map { call ->
                     toolsUsed += call.name
+                    onToolCall(call.name)
                     try {
-                        ToolResult(call.name, toolbox.execute(call.name, call.args), isError = false)
+                        // A slow tool (GPS fix, OpenStreetMap) must not block the whole conversation.
+                        val output = withTimeoutOrNull(TOOL_TIMEOUT_MILLIS) { toolbox.execute(call.name, call.args) }
+                            ?: throw AgentException("timed out after ${TOOL_TIMEOUT_MILLIS / 1000} s")
+                        ToolResult(call.name, output, isError = false)
                     } catch (e: Exception) {
                         // The model sees the error and can recover (e.g. retry with other arguments).
                         ToolResult(call.name, "Error: ${e.message}", isError = true)
@@ -99,6 +105,7 @@ class ExplorerAgent(
 
     companion object {
         const val MAX_STEPS = 6
+        const val TOOL_TIMEOUT_MILLIS = 45_000L
 
         val SYSTEM_PROMPT = """
             You are the City Explorer Guide inside an Android app that turns walking through a city

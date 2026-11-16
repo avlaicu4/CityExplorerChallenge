@@ -8,6 +8,9 @@ object AiErrors {
             .joinToString(" | ")
         val lower = text.lowercase()
         return when {
+            e is kotlinx.coroutines.TimeoutCancellationException ->
+                "The guide took too long to answer (Gemini or OpenStreetMap is slow right now). " +
+                    "Please try again in a moment."
             "app check" in lower || "appcheck" in lower || "attestation" in lower ->
                 "Firebase App Check blocked the request. Copy the debug token from Logcat " +
                     "(search \"DebugAppCheckProvider\") and add it in the Firebase console: " +
