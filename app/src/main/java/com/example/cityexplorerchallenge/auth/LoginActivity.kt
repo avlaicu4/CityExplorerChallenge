@@ -23,10 +23,12 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // [FIREBASE] Fără google-services.json aplicația explică ce lipsește, nu se închide
         if (!Session.isFirebaseConfigured(this)) {
             showFirebaseSetupHelp()
             return
         }
+        // [AUTH] Deja logat → direct la Home
         if (Session.isLoggedIn) {
             openHome()
             return
@@ -76,6 +78,7 @@ class LoginActivity : AppCompatActivity() {
 
         setLoading(true)
         lifecycleScope.launch {
+            // [AUTH] Login prin AuthRepository (Firebase Authentication)
             val result = authRepository.login(login, password)
             setLoading(false)
             result

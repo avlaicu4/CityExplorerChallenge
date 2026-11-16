@@ -128,6 +128,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Permission + "turn on location" first, then generation with a real fix. */
     private fun requestNewChallenge(preferredCategory: String? = null) {
+        // [GPS] Întâi permisiune + locație pornită, apoi generare
         permissionGate.request { access ->
             when (access) {
                 LocationAccess.READY -> generateChallenge(preferredCategory, useDemo = false)
@@ -152,6 +153,7 @@ class MainActivity : AppCompatActivity() {
         launchUi {
             val result = try {
                 val fix = if (useDemo) LocationFix.demo() else starter.currentLocation()
+                // [GPS][API] Challenge din locația curentă și locurile din jur
                 starter.generate(preferredCategory, fix)
             } finally {
                 isGenerating = false // also on errors, so the button keeps working
@@ -229,6 +231,7 @@ class MainActivity : AppCompatActivity() {
                 val password = passwordInput.text?.toString().orEmpty()
                 launchUi {
                     toast("Deleting account…")
+                    // [AUTH] Ștergem contul și toate datele lui din Firestore
                     AuthRepository().deleteAccount(password)
                         .onSuccess { goToLogin() }
                         .onFailure { toast("Account not deleted: ${it.message}") }
@@ -239,6 +242,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun logout() {
+        // [AUTH] Logout din Firebase
         AuthRepository().logout()
         goToLogin()
     }

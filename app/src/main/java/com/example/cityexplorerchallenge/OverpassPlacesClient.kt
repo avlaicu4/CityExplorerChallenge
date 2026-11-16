@@ -29,11 +29,13 @@ class OverpassPlacesClient {
         radiusMeters: Int = DEFAULT_RADIUS_METERS
     ): List<Place> {
         val r = radiusMeters.coerceIn(100, MAX_RADIUS_METERS)
+        // [API] Cache 10 minute: nu repetăm cererea în aceeași zonă
         cachedPlaces(latitude, longitude, r)?.let { return it }
 
         val places = coroutineScope {
             val firstSuccess = CompletableDeferred<List<Place>>()
             var lastError: Exception? = null
+            // [API] Întrebăm toate serverele Overpass deodată; primul răspuns câștigă
             val requests = ENDPOINTS.map { endpoint ->
                 launch {
                     try {

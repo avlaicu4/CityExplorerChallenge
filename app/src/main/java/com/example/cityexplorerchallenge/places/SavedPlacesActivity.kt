@@ -56,6 +56,7 @@ class SavedPlacesActivity : AppCompatActivity() {
 
         adapter = SavedPlaceAdapter(
             onStart = this::confirmStartChallenge,
+            // [CRUD Update] Deschide formularul cu id-ul locului
             onEdit = { place -> startActivity(EditPlaceActivity.intent(this, place.id)) },
             onDelete = this::confirmDelete
         )
@@ -64,6 +65,7 @@ class SavedPlacesActivity : AppCompatActivity() {
             adapter = this@SavedPlacesActivity.adapter
         }
         findViewById<ExtendedFloatingActionButton>(R.id.fabAddPlace).setOnClickListener {
+            // [CRUD Create] Formular gol (fără id) → loc nou
             startActivity(EditPlaceActivity.intent(this, null))
         }
 
@@ -74,6 +76,7 @@ class SavedPlacesActivity : AppCompatActivity() {
         }
         launchUi {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // [CRUD Read] Lista se actualizează singură la orice modificare
                 placesRepository.observeAll().collect { places ->
                     adapter.submitList(places)
                     emptyView.visibility = if (places.isEmpty()) View.VISIBLE else View.GONE
@@ -88,6 +91,7 @@ class SavedPlacesActivity : AppCompatActivity() {
             .setMessage("This place will be removed from your list.")
             .setPositiveButton("Delete") { _, _ ->
                 launchUi {
+                    // [CRUD Delete] După confirmarea utilizatorului
                     placesRepository.delete(place.id)
                     Toast.makeText(this@SavedPlacesActivity, "Place deleted.", Toast.LENGTH_SHORT).show()
                 }

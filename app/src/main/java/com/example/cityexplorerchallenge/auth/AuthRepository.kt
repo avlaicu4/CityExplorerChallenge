@@ -37,6 +37,7 @@ class AuthRepository {
 
         // 1. Create the Firebase account (this also logs the user in).
         val user = try {
+            // [AUTH] Firebase creează contul (email + parolă); parola o păstrează Firebase, nu aplicația
             auth.createUserWithEmailAndPassword(cleanEmail, password).await().user
                 ?: return failure("Could not create the account.")
         } catch (e: Exception) {
@@ -45,6 +46,7 @@ class AuthRepository {
 
         // 2. Reserve the username and create the profile in one transaction.
         try {
+            // [FIRESTORE] Tranzacție: rezervă username-ul (unic) și creează profilul users/{uid}
             db.runTransaction { tx ->
                 val nameRef = db.collection(Fs.USERNAMES).document(cleanUsername.lowercase())
                 if (tx.get(nameRef).exists()) {
@@ -63,6 +65,7 @@ class AuthRepository {
             user.updateProfile(UserProfileChangeRequest.Builder().setDisplayName(cleanUsername).build()).await()
         } catch (e: Exception) {
             // Roll back: do not leave an account without a profile.
+            // [AUTH] Dacă profilul nu s-a salvat, ștergem contul creat (rollback)
             runCatching { user.delete().await() }
             auth.signOut()
             return failure(
@@ -76,6 +79,7 @@ class AuthRepository {
         val cleanEmail = email.trim().lowercase()
         if (cleanEmail.isEmpty() || password.isEmpty()) return failure("Enter your email and password.")
         return try {
+            // [AUTH] Login cu Firebase Authentication
             val user = auth.signInWithEmailAndPassword(cleanEmail, password).await().user
                 ?: return failure("Login failed.")
             Result.success(user)
@@ -89,6 +93,7 @@ class AuthRepository {
         val cleanEmail = email.trim().lowercase()
         AuthValidator.validateEmail(cleanEmail)?.let { return Result.failure(AuthException(it)) }
         return try {
+            // [AUTH] Firebase trimite emailul de resetare a parolei
             auth.sendPasswordResetEmail(cleanEmail).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -106,6 +111,7 @@ class AuthRepository {
         val user = auth.currentUser ?: return Result.failure(AuthException("Not logged in."))
         val email = user.email ?: return Result.failure(AuthException("Account has no email."))
         return try {
+            // [AUTH] Firebase cere re-autentificare înainte de ștergerea contului
             user.reauthenticate(EmailAuthProvider.getCredential(email, password)).await()
 
             val userRef = db.userDoc(user.uid)
@@ -124,6 +130,7 @@ class AuthRepository {
             batch.delete(userRef)
             batch.commit().await()
 
+            // [AUTH] La final ștergem și contul din Firebase Authentication
             user.delete().await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -137,6 +144,7 @@ class AuthRepository {
         private const val USERNAME_TAKEN = "USERNAME_TAKEN"
 
         /** Turns Firebase exceptions into messages a user understands. */
+        // [UI] Erorile Firebase devin mesaje clare pentru utilizator
         fun friendlyMessage(e: Throwable): String = when (e) {
             is FirebaseAuthWeakPasswordException -> "Password is too weak."
             is FirebaseAuthUserCollisionException -> "An account with this email already exists."

@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.okhttp)
 
     // Firebase: Authentication (accounts) + Cloud Firestore (cloud database, offline cache)
+    // [FIREBASE] BoM: versiuni compatibile pentru toate bibliotecile Firebase
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)

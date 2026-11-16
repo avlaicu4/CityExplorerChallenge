@@ -18,6 +18,7 @@ object Session {
             null // Firebase not configured yet
         }
 
+    // [AUTH] Id-ul utilizatorului logat; Firebase păstrează sesiunea și după repornire
     val uid: String? get() = auth?.currentUser?.uid
     val isLoggedIn: Boolean get() = uid != null
 
@@ -35,6 +36,7 @@ object Session {
  * Returns the Firebase uid, or redirects to Login and returns null.
  */
 fun Activity.requireLoggedInUserId(): String? {
+    // [AUTH] Ecranele protejate: fără login, utilizatorul e trimis la Login
     Session.uid?.let { return it }
 
     startActivity(

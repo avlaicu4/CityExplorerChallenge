@@ -20,11 +20,13 @@ fun FirebaseFirestore.userDoc(uid: String): DocumentReference = collection(Fs.US
  * the device is offline the write stays queued and is synced automatically later.
  */
 suspend fun Task<Void>.awaitWrite(timeoutMillis: Long = 4_000) {
+    // [FIRESTORE] Așteptăm confirmarea serverului maxim 4 s; offline, scrierea rămâne în coadă
     withTimeoutOrNull(timeoutMillis) { await() }
 }
 
 /** Real-time listener as a Flow: the UI updates by itself when data changes (on this or another device). */
 fun <T> Query.observe(mapper: (id: String, data: Map<String, Any?>) -> T?): Flow<List<T>> = callbackFlow {
+    // [FIRESTORE] Snapshot listener: Firestore ne anunță la fiecare modificare (timp real)
     val registration = addSnapshotListener { snapshot, error ->
         if (error != null) {
             close(error)
@@ -35,5 +37,6 @@ fun <T> Query.observe(mapper: (id: String, data: Map<String, Any?>) -> T?): Flow
         }
         trySend(items)
     }
+    // Oprim ascultarea când ecranul nu mai e vizibil
     awaitClose { registration.remove() }
 }

@@ -35,6 +35,7 @@ import kotlin.coroutines.resumeWithException
  */
 class LocationTracker(context: Context) {
     private val appContext = context.applicationContext
+    // [GPS] Fused Location Provider: combină GPS, WiFi și rețeaua mobilă
     private val client = LocationServices.getFusedLocationProviderClient(appContext)
 
     fun hasPermission(): Boolean = hasPreciseLocation() || isGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -52,6 +53,7 @@ class LocationTracker(context: Context) {
             close(SecurityException("Location permission missing"))
             return@callbackFlow
         }
+        // [GPS] Actualizări continue, precizie mare, la fiecare 3 s
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMillis)
             .setMinUpdateIntervalMillis(intervalMillis / 2)
             .setMinUpdateDistanceMeters(2f)
@@ -62,6 +64,7 @@ class LocationTracker(context: Context) {
                 result.lastLocation?.let { trySend(it.toFix()) }
             }
         }
+        // [GPS] Pornim ascultarea; awaitClose o oprește
         client.requestLocationUpdates(request, callback, Looper.getMainLooper())
             .addOnFailureListener { close(it) }
         awaitClose { client.removeLocationUpdates(callback) }
@@ -79,6 +82,7 @@ class LocationTracker(context: Context) {
 
         val cached = runCatching { client.lastLocation.awaitOrNull() }.getOrNull()
         val cachedAge = cached?.let { System.currentTimeMillis() - it.time } ?: Long.MAX_VALUE
+        // [GPS] Poziție recentă și precisă → o folosim imediat
         if (cached != null && cachedAge <= RECENT_FIX_MILLIS && cached.accuracy <= GOOD_ACCURACY_METERS) {
             return cached.toFix()
         }
@@ -91,6 +95,7 @@ class LocationTracker(context: Context) {
                     .setMaxUpdateAgeMillis(RECENT_FIX_MILLIS)
                     .setDurationMillis(FRESH_FIX_TIMEOUT_MILLIS)
                     .build()
+                // [GPS] Altfel cerem o poziție nouă (maxim 8 s)
                 client.getCurrentLocation(request, tokenSource.token).awaitOrNull()
             }
         } catch (e: Exception) {

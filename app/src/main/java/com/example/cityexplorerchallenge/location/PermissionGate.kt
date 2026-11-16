@@ -55,6 +55,7 @@ class PermissionGate(
         if (tracker.hasPermission()) {
             checkLocationSettings()
         } else {
+            // [GPS] Cerem permisiunile: locație precisă/aproximativă + activitate fizică (pași)
             permissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -75,6 +76,7 @@ class PermissionGate(
             .setAlwaysShow(true)
             .build()
 
+        // [GPS] Verificăm dacă locația e pornită; dacă nu, apare dialogul de sistem
         LocationServices.getSettingsClient(activity)
             .checkLocationSettings(settingsRequest)
             .addOnSuccessListener { deliver(LocationAccess.READY) }

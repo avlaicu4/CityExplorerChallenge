@@ -69,6 +69,7 @@ class EditPlaceActivity : AppCompatActivity() {
     }
 
     private suspend fun loadPlace(placeId: String, fillFields: Boolean) {
+        // [CRUD Read] Încărcăm locul ca să precompletăm formularul
         val place = repository.getById(placeId)
         if (place == null) {
             Toast.makeText(this, "Place not found.", Toast.LENGTH_SHORT).show()
@@ -96,6 +97,7 @@ class EditPlaceActivity : AppCompatActivity() {
             button.isEnabled = false
             button.text = "Reading GPS…"
             launchUi {
+                // [GPS] Completăm coordonatele cu locația curentă
                 val fix = tracker.getBestLocation()
                 button.isEnabled = true
                 button.text = "Use my current GPS location"
@@ -120,6 +122,7 @@ class EditPlaceActivity : AppCompatActivity() {
         val lonText = text(R.id.etLongitude)
         val note = text(R.id.etPlaceNote).trim()
 
+        // [VALIDARE] Verificăm câmpurile înainte de salvare
         tilName.error = PlaceValidator.validateName(name)
         tilLatitude.error = PlaceValidator.validateLatitude(latText)
         tilLongitude.error = PlaceValidator.validateLongitude(lonText)
@@ -131,7 +134,9 @@ class EditPlaceActivity : AppCompatActivity() {
 
         launchUi {
             val current = existing
+            // Fără loc încărcat → Create; cu loc încărcat → Update
             if (current == null) {
+                // [CRUD Create] Salvăm locul nou în Firestore
                 repository.add(
                     SavedPlace(
                         name = name,
@@ -143,6 +148,7 @@ class EditPlaceActivity : AppCompatActivity() {
                 )
                 Toast.makeText(this@EditPlaceActivity, "Place saved.", Toast.LENGTH_SHORT).show()
             } else {
+                // [CRUD Update] Salvăm modificările
                 repository.update(
                     current.copy(
                         name = name,
@@ -164,6 +170,7 @@ class EditPlaceActivity : AppCompatActivity() {
             .setTitle("Delete \"${place.name}\"?")
             .setPositiveButton("Delete") { _, _ ->
                 launchUi {
+                    // [CRUD Delete] Ștergere din formularul de editare
                     repository.delete(place.id)
                     finish()
                 }

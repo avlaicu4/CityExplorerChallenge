@@ -71,12 +71,14 @@ class ExplorerAgent(
         backend.checkpoint()
         try {
             val toolsUsed = mutableListOf<String>()
+            // [AI] 1. Trimitem mesajul utilizatorului la Gemini
             var turn = backend.sendUserMessage(userText)
 
             repeat(MAX_STEPS) {
                 if (turn.calls.isEmpty()) {
                     return Reply(turn.text?.trim().orEmpty().ifEmpty { "(no answer)" }, toolsUsed)
                 }
+                // [AI] 2. Gemini a cerut unelte → le rulăm în aplicație
                 val results = turn.calls.map { call ->
                     toolsUsed += call.name
                     onToolCall(call.name)
@@ -90,6 +92,7 @@ class ExplorerAgent(
                         ToolResult(call.name, "Error: ${e.message}", isError = true)
                     }
                 }
+                // [AI] 3. Trimitem rezultatele înapoi; repetăm până vine răspunsul final
                 turn = backend.sendToolResults(results)
             }
             backend.rollback() // do not keep a half-finished turn in the history

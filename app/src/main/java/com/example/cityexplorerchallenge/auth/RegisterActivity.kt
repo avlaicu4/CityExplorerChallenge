@@ -45,6 +45,7 @@ class RegisterActivity : AppCompatActivity() {
         val confirmation = text(R.id.etConfirm)
 
         // Validate locally first so every field shows its own error.
+        // [VALIDARE] Fiecare câmp își primește eroarea sub input
         tilUsername.error = AuthValidator.validateUsername(username)
         tilEmail.error = AuthValidator.validateEmail(email)
         tilPassword.error = AuthValidator.validatePassword(password)
@@ -53,6 +54,7 @@ class RegisterActivity : AppCompatActivity() {
 
         setLoading(true)
         lifecycleScope.launch {
+            // [AUTH] Cont nou în Firebase + profil în Firestore
             val result = authRepository.register(username, email, password)
             setLoading(false)
             result

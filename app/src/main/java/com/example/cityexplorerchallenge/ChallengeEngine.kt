@@ -32,6 +32,7 @@ class ChallengeEngine {
             else -> 900
         }
 
+        // [ALGORITM] Fiecare loc primește un scor; câștigă cel cu scorul cel mai mare
         val scoredPlaces = candidatePlaces.map { place ->
             val reasons = mutableListOf<String>()
             var score = 0

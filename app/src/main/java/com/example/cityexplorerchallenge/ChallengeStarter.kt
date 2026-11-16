@@ -49,10 +49,12 @@ class ChallengeStarter(context: Context, userId: String) {
     suspend fun nearbyPlaces(fix: LocationFix, radiusMeters: Int = OverpassPlacesClient.DEFAULT_RADIUS_METERS): Pair<List<Place>, Boolean> {
         val online: List<Place>? = withContext(Dispatchers.IO) {
             coroutineScope {
+                // [API] Wikipedia și OpenStreetMap sunt întrebate în paralel
                 val wikipedia = async {
                     runCatching { wikipediaClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }.getOrNull()
                 }
                 val budget = if (OverpassPlacesClient.recentlyFailed()) 3_000L else OSM_BUDGET_MILLIS
+                // [API] OpenStreetMap are maxim 15 s (3 s dacă a picat recent)
                 val osm = withTimeoutOrNull(budget) {
                     runCatching { placesClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }.getOrNull()
                 }
@@ -63,6 +65,7 @@ class ChallengeStarter(context: Context, userId: String) {
                 }
             }
         }
+        // [FIRESTORE] Locurile salvate de utilizator intră și ele în generare
         val saved = runCatching { savedPlaces.getAll() }.getOrDefault(emptyList())
             .map { it.toPlace(fix.latitude, fix.longitude) }
             .filter { it.distanceMeters <= radiusMeters }
@@ -105,6 +108,7 @@ class ChallengeStarter(context: Context, userId: String) {
 
     /** Saves the challenge as active and stores the pedometer baseline. */
     private suspend fun start(challenge: Challenge): Challenge {
+        // [PAȘI] Salvăm valoarea pedometrului la începutul challenge-ului
         val started = challenge.copy(stepsAtStart = stepCounter.readOnce())
         repository.saveActiveChallenge(started)
         return started

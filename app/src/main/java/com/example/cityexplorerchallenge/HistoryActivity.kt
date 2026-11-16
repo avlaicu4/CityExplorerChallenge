@@ -55,6 +55,7 @@ class HistoryActivity : AppCompatActivity() {
 
         launchUi {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // [CRUD Read] Istoricul + jurnalul, live din Firestore
                 repository.observeHistory().collect { items ->
                     adapter.submitList(items)
                     emptyView.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
@@ -79,6 +80,7 @@ class HistoryActivity : AppCompatActivity() {
                 val rating = ratingBar.rating.toInt().coerceIn(1, 5)
                 val note = noteInput.text?.toString()?.trim().orEmpty()
                 launchUi {
+                    // [CRUD Create/Update] Fără jurnal → creare; cu jurnal → editare
                     repository.saveJournal(item.challenge.id, rating, note, item.journal)
                     toast(if (item.journal == null) "Journal entry added." else "Journal entry updated.")
                 }
@@ -92,6 +94,7 @@ class HistoryActivity : AppCompatActivity() {
             .setTitle("Remove journal note?")
             .setMessage("The rating and impressions for ${item.challenge.targetPlaceName} will be deleted.")
             .setPositiveButton("Remove") { _, _ ->
+                // [CRUD Delete] Doar nota
                 launchUi { repository.deleteJournal(item.challenge.id) }
             }
             .setNegativeButton("Cancel", null)
@@ -103,6 +106,7 @@ class HistoryActivity : AppCompatActivity() {
             .setTitle("Delete this challenge?")
             .setMessage("It will disappear from history and statistics, together with its journal note.")
             .setPositiveButton("Delete") { _, _ ->
+                // [CRUD Delete] Tot challenge-ul
                 launchUi { repository.deleteHistoryChallenge(item.challenge.id) }
             }
             .setNegativeButton("Cancel", null)

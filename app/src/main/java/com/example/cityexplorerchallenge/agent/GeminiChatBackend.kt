@@ -26,10 +26,12 @@ class GeminiChatBackend(
     tools: List<ToolSpec>
 ) : ChatBackend {
 
+    // [AI][FIREBASE] Gemini prin Firebase AI Logic, fără cheie API în aplicație
     private val model: GenerativeModel = Firebase.ai(backend = GenerativeBackend.googleAI())
         .generativeModel(
             modelName = modelName,
             systemInstruction = content { text(systemPrompt) },
+            // [AI] Uneltele aplicației, descrise pentru Gemini (function calling)
             tools = listOf(Tool.functionDeclarations(tools.map(::toDeclaration)))
         )
 

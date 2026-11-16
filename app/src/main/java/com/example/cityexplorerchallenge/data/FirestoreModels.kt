@@ -47,6 +47,7 @@ data class SavedPlace(
         distanceMeters = distanceBetweenMeters(fromLatitude, fromLongitude, latitude, longitude)
     )
 
+    // [FIRESTORE] Obiect Kotlin → document Firestore (Map)
     fun toMap(): Map<String, Any?> = mapOf(
         "name" to name,
         "category" to category,
@@ -58,6 +59,7 @@ data class SavedPlace(
     )
 
     companion object {
+        // [FIRESTORE] Document Firestore → obiect Kotlin (Firestore dă numerele ca Long/Double)
         fun fromMap(id: String, data: Map<String, Any?>): SavedPlace? {
             val latitude = data.double("latitude") ?: return null
             val longitude = data.double("longitude") ?: return null

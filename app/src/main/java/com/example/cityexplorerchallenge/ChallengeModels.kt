@@ -108,6 +108,7 @@ data class Challenge(
     }
 }
 
+// [GPS] Formula Haversine: distanța reală pe suprafața Pământului
 fun distanceBetweenMeters(
     startLat: Double,
     startLon: Double,

@@ -121,6 +121,7 @@ class MapActivity : AppCompatActivity() {
         locationJob = launchUi {
             // Updates stop automatically when the screen is not visible (saves battery).
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // [GPS] Poziții live; repeatOnLifecycle le oprește când ecranul nu e vizibil
                 tracker.locationUpdates()
                     .catch { useFallbackLocation("GPS error") }
                     .collect { fix -> onNewFix(fix) }
@@ -166,6 +167,7 @@ class MapActivity : AppCompatActivity() {
         pushUserToMap(fix)
 
         // Auto-complete: the user does not even need to press the button.
+        // [GPS] Completare automată când utilizatorul intră în zona de 150 m
         if (CompletionRules.evaluate(distance, fix) == CompletionRules.Outcome.COMPLETED) {
             completeChallenge()
         }
@@ -212,6 +214,7 @@ class MapActivity : AppCompatActivity() {
         if (isCompleting) return
         isCompleting = true
         launchUi {
+            // [PAȘI] Citim pedometrul ca să salvăm pașii făcuți pe challenge
             val stepsNow = stepCounter.readOnce()
             val completed = try {
                 repository.completeActiveChallenge(stepsNow) ?: challenge ?: return@launchUi
@@ -248,6 +251,7 @@ class MapActivity : AppCompatActivity() {
     private fun pushUserToMap(fix: LocationFix) {
         if (!mapReady) return
         val accuracy = fix.accuracyMeters.coerceAtMost(2_000f)
+        // [HARTĂ] Mutăm doar punctul utilizatorului pe hartă (Leaflet), fără reîncărcare
         mapView.evaluateJavascript(
             "updateUser(${fix.latitude}, ${fix.longitude}, $accuracy, ${fix.isDemo});",
             null
@@ -341,6 +345,7 @@ class MapActivity : AppCompatActivity() {
         val fromLon = fix?.longitude ?: current.userLongitude
 
         // The magnetometer measures magnetic North; the bearing uses geographic North.
+        // [BUSOLĂ] Corecție din nordul magnetic în nordul geografic
         val declination = GeomagneticField(
             fromLat.toFloat(),
             fromLon.toFloat(),
@@ -350,6 +355,7 @@ class MapActivity : AppCompatActivity() {
         val trueAzimuth = reading.azimuthDegrees + declination
 
         val bearing = bearingDegrees(fromLat, fromLon, current.targetLatitude, current.targetLongitude)
+        // [BUSOLĂ] Rotim săgeata spre destinație
         imgCompassArrow.rotation = CompassSensor.arrowRotation(bearing, trueAzimuth)
         tvCompassHeading.text = if (reading.needsCalibration) {
             "Calibrate:\nmove phone in 8"
@@ -375,6 +381,7 @@ class MapActivity : AppCompatActivity() {
         launchUi {
             var baseline = active.stepsAtStart
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // [PAȘI] Pași live de la senzor
                 stepCounter.totalSteps().collect { total ->
                     if (!isCompleting && (baseline == null || total < baseline!!)) {
                         // Challenge started before the permission was granted, or the phone rebooted.
@@ -383,6 +390,7 @@ class MapActivity : AppCompatActivity() {
                         challenge = updated
                         repository.updateActiveChallenge(updated)
                     }
+                    // [PAȘI] Pași pe challenge = valoarea de acum - valoarea de la start
                     val steps = StepCounter.stepsBetween(baseline, total) ?: 0
                     tvMapSteps.text = "Steps on this challenge: $steps"
                 }

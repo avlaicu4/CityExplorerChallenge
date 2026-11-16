@@ -24,6 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class StepCounter(context: Context) {
     private val appContext = context.applicationContext
     private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    // [PAȘI] Senzorul hardware de pași (total de la ultima pornire a telefonului)
     private val stepSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
 
     val isAvailable: Boolean get() = stepSensor != null
@@ -42,6 +43,7 @@ class StepCounter(context: Context) {
         return callbackFlow {
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
+                    // [PAȘI] Valoarea nouă a contorului
                     trySend(event.values[0].toLong())
                 }
 

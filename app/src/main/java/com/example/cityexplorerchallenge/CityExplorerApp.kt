@@ -16,6 +16,7 @@ class CityExplorerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         if (FirebaseApp.getApps(this).isEmpty()) return // google-services.json not added yet
+        // [FIREBASE] App Check: doar aplicația noastră poate folosi Gemini din proiect
         FirebaseAppCheck.getInstance()
             .installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
     }

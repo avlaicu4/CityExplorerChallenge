@@ -38,6 +38,7 @@ object CompletionRules {
 
     enum class Outcome { COMPLETED, TOO_FAR, LOW_ACCURACY, DEMO_LOCATION }
 
+    // [GPS] Validare: demo → niciodată; > 150 m → prea departe; precizie > 50 m → așteaptă
     fun evaluate(distanceMeters: Int, fix: LocationFix): Outcome = when {
         fix.isDemo -> Outcome.DEMO_LOCATION
         distanceMeters > RADIUS_METERS -> Outcome.TOO_FAR

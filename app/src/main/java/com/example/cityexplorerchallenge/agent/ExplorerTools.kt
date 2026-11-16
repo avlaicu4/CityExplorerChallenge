@@ -88,6 +88,7 @@ class ExplorerTools(
         )
     )
 
+    // [AI] Aici se execută unealta cerută de Gemini
     override suspend fun execute(name: String, input: JSONObject): String = when (name) {
         "get_user_location" -> getUserLocation()
         "search_nearby_places" -> searchNearbyPlaces(input)

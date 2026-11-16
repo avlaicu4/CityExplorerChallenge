@@ -43,6 +43,7 @@ class CompassSensor(context: Context) {
         var needsCalibration = false
 
         fun emitFromMatrix() {
+            // [BUSOLĂ] Azimut = direcția în care e îndreptat telefonul
             SensorManager.getOrientation(rotationMatrix, orientation)
             val azimuth = normalizeDegrees(Math.toDegrees(orientation[0].toDouble())).toFloat()
             smoothed = smoothAngle(smoothed, azimuth)
@@ -53,6 +54,7 @@ class CompassSensor(context: Context) {
             override fun onSensorChanged(event: SensorEvent) {
                 when (event.sensor.type) {
                     Sensor.TYPE_ROTATION_VECTOR -> {
+                        // [BUSOLĂ] Senzorul rotation vector → matrice de rotație
                         SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                         emitFromMatrix()
                     }
@@ -80,6 +82,7 @@ class CompassSensor(context: Context) {
         }
 
         if (rotationVector != null) {
+            // [BUSOLĂ] Pornim senzorul; awaitClose îl oprește
             sensorManager.registerListener(listener, rotationVector, SensorManager.SENSOR_DELAY_UI)
             // Also listen to the magnetometer, only to know if calibration is needed.
             magnetometer?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL) }

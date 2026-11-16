@@ -18,6 +18,7 @@ object AuthValidator {
     }
 
     /** Stricter than Firebase's own minimum (6 characters). */
+    // [VALIDARE] Parolă: minim 8 caractere, cu litere și cifre
     fun validatePassword(password: String): String? = when {
         password.length < 8 -> "Password must have at least 8 characters."
         password.none { it.isLetter() } || password.none { it.isDigit() } ->

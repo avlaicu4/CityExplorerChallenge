@@ -16,6 +16,7 @@ import org.json.JSONArray
  */
 class ChallengeRepository(context: Context, private val uid: String) {
     private val db = FirebaseFirestore.getInstance()
+    // [FIRESTORE] Challenge-urile utilizatorului: users/{uid}/challenges
     private val challenges = db.userDoc(uid).collection(Fs.CHALLENGES)
     private val prefs = context.applicationContext
         .getSharedPreferences("CityExplorerPrefs_user_$uid", Context.MODE_PRIVATE)
@@ -30,6 +31,7 @@ class ChallengeRepository(context: Context, private val uid: String) {
     /** Replaces any active challenge with [challenge] (one atomic batch) and remembers the place name. */
     suspend fun saveActiveChallenge(challenge: Challenge) {
         val oldActive = challenges.whereEqualTo("status", Challenge.STATUS_ACTIVE).get().await()
+        // [FIRESTORE] Batch: ștergem challenge-ul activ vechi și salvăm noul, într-o singură operație
         val batch = db.batch()
         oldActive.documents.forEach { batch.delete(it.reference) }
         batch.set(
@@ -69,6 +71,7 @@ class ChallengeRepository(context: Context, private val uid: String) {
     /** merge = true keeps fields we do not send (the journal). */
     private suspend fun write(challenge: Challenge) {
         challenges.document(challenge.id)
+            // merge() păstrează câmpurile pe care nu le trimitem (de ex. jurnalul)
             .set(ChallengeMapper.toMap(challenge), SetOptions.merge())
             .awaitWrite()
     }
@@ -90,10 +93,12 @@ class ChallengeRepository(context: Context, private val uid: String) {
 
     /** Real-time history (snapshot listener). */
     fun observeHistory(): Flow<List<HistoryItem>> =
+        // [CRUD Read] Istoric + jurnal, în timp real
         historyQuery.observe(ChallengeMapper::historyItemFromMap).map { ChallengeMapper.sortHistory(it) }
 
     suspend fun deleteHistoryChallenge(challengeId: String) {
         // The journal lives inside the challenge document, so it disappears with it.
+        // [CRUD Delete] Șterge tot challenge-ul
         challenges.document(challengeId).delete().awaitWrite()
     }
 
@@ -103,10 +108,12 @@ class ChallengeRepository(context: Context, private val uid: String) {
         val now = System.currentTimeMillis()
         val entry = existing?.copy(rating = rating, note = note, updatedAt = now)
             ?: JournalEntry(rating = rating, note = note, createdAt = now, updatedAt = now)
+        // [CRUD Create/Update] Scrie doar câmpul "journal" din documentul challenge-ului
         challenges.document(challengeId).update(Fs.JOURNAL, entry.toMap()).awaitWrite()
     }
 
     suspend fun deleteJournal(challengeId: String) {
+        // [CRUD Delete] Șterge doar jurnalul, challenge-ul rămâne
         challenges.document(challengeId).update(Fs.JOURNAL, FieldValue.delete()).awaitWrite()
     }
 

@@ -12,6 +12,7 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // [SECURITATE] Doar proprietarul are acces la datele lui
     function isOwner(uid) {
       return signedIn() && request.auth.uid == uid;
     }
@@ -46,6 +47,7 @@ service cloud.firestore {
         allow create, update: if isOwner(uid) && validChallenge(request.resource.data);
       }
 
+      // [SECURITATE] CRUD pe locuri: doar proprietarul, iar datele trebuie să fie valide
       match /savedPlaces/{placeId} {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid) && validPlace(request.resource.data);

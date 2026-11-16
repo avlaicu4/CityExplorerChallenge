@@ -45,6 +45,7 @@ class WikipediaPlacesClient {
         }
 
     private suspend fun fetch(language: String, latitude: Double, longitude: Double, radius: Int): List<Place> {
+        // [API] Wikipedia GeoSearch: articole cu coordonate din jurul utilizatorului
         val url = String.format(
             Locale.US,
             "https://%s.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord=%.6f%%7C%.6f" +
