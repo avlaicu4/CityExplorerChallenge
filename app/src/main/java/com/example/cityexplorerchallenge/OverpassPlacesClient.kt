@@ -1,20 +1,55 @@
 package com.example.cityexplorerchallenge
 
+import android.util.Log
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 class OverpassPlacesClient {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    /** Blocking network call: always invoke from Dispatchers.IO. */
+    /**
+     * Blocking network call: always invoke from Dispatchers.IO.
+     * Results are cached for a few minutes per area, and several Overpass servers are tried in turn
+     * (the main server rejects many automated clients with HTTP 406/429).
+     */
     fun fetchNearbyPlaces(latitude: Double, longitude: Double, radiusMeters: Int = DEFAULT_RADIUS_METERS): List<Place> {
         val r = radiusMeters.coerceIn(100, MAX_RADIUS_METERS)
+        cachedPlaces(latitude, longitude, r)?.let { return it }
+
+        var lastError: Exception? = null
+        for (endpoint in ENDPOINTS) {
+            try {
+                val places = fetchFrom(endpoint, latitude, longitude, r)
+                cache = CacheEntry(latitude, longitude, r, System.currentTimeMillis(), places)
+                return places
+            } catch (e: Exception) {
+                Log.w(TAG, "Overpass server failed: $endpoint (${e.message})")
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("No Overpass server available")
+    }
+
+    /** Places found less than [CACHE_MILLIS] ago within ~200 m of here, re-measured from the new position. */
+    private fun cachedPlaces(latitude: Double, longitude: Double, radius: Int): List<Place>? {
+        val entry = cache ?: return null
+        val fresh = System.currentTimeMillis() - entry.timeMillis < CACHE_MILLIS
+        val near = distanceBetweenMeters(latitude, longitude, entry.latitude, entry.longitude) <= 200
+        if (!fresh || !near || radius > entry.radius) return null
+        return entry.places
+            .map { it.copy(distanceMeters = distanceBetweenMeters(latitude, longitude, it.latitude, it.longitude)) }
+            .filter { it.distanceMeters <= radius }
+            .sortedBy { it.distanceMeters }
+    }
+
+    private fun fetchFrom(endpoint: String, latitude: Double, longitude: Double, r: Int): List<Place> {
         val query = """
             [out:json][timeout:25];
             (
@@ -32,10 +67,14 @@ class OverpassPlacesClient {
             out center 60;
         """.trimIndent()
 
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        // Headers of a well-behaved client: descriptive User-Agent with a contact URL, explicit
+        // Accept and Accept-Language (OkHttp adds Accept-Encoding: gzip automatically).
         val request = Request.Builder()
-            .url("https://overpass-api.de/api/interpreter?data=$encodedQuery")
-            .addHeader("User-Agent", "CityExplorerChallenge/1.0 student Android project")
+            .url(endpoint)
+            .post(FormBody.Builder().add("data", query).build())
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Accept-Language", "en-US,en;q=0.9")
             .build()
 
         client.newCall(request).execute().use { response ->
@@ -44,7 +83,11 @@ class OverpassPlacesClient {
             }
 
             val body = response.body?.string().orEmpty()
-            val elements = JSONObject(body).optJSONArray("elements") ?: return emptyList()
+            val json = JSONObject(body) // an HTML error page throws here -> next server is tried
+            // Overpass reports timeouts/overload as HTTP 200 with a "remark"; treat it as a failure.
+            val remark = json.optString("remark")
+            if (remark.contains("error", ignoreCase = true)) error("Overpass remark: $remark")
+            val elements = json.optJSONArray("elements") ?: return emptyList()
             val places = mutableListOf<Place>()
 
             for (i in 0 until elements.length()) {
@@ -102,8 +145,32 @@ class OverpassPlacesClient {
         }
     }
 
+    private class CacheEntry(
+        val latitude: Double,
+        val longitude: Double,
+        val radius: Int,
+        val timeMillis: Long,
+        val places: List<Place>
+    )
+
     companion object {
         const val DEFAULT_RADIUS_METERS = 1600
         const val MAX_RADIUS_METERS = 3000
+
+        private const val TAG = "OverpassPlacesClient"
+        private const val CACHE_MILLIS = 10 * 60 * 1000L
+        private const val USER_AGENT =
+            "CityExplorerChallenge/2.1 (Android student project; +https://github.com/avlaicu4/cityexplorerchallenge)"
+
+        /** Public Overpass servers, tried in this order. */
+        private val ENDPOINTS = listOf(
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"
+        )
+
+        /** Shared by all screens (Home, AI guide), so one search serves both. */
+        @Volatile
+        private var cache: CacheEntry? = null
     }
 }
