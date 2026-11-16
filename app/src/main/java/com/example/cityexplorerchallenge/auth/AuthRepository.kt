@@ -150,7 +150,12 @@ class AuthRepository {
                 FirebaseFirestoreException.Code.UNAVAILABLE -> "No internet connection."
                 else -> "Database error: ${e.message}"
             }
-            else -> e.message ?: "Something went wrong."
+            else -> when {
+                e.message?.contains("CONFIGURATION_NOT_FOUND") == true ->
+                    "Firebase Authentication is not enabled. In the Firebase console open " +
+                        "Authentication, press Get started and enable Email/Password."
+                else -> e.message ?: "Something went wrong."
+            }
         }
 
         private fun Throwable.hasMessage(text: String): Boolean =
