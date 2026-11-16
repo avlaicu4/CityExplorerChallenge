@@ -4,7 +4,7 @@
 
 Final project for the **Mobile App Development** course.
 
-**Version 2.x** adds: user accounts with **Firebase Authentication**, a **Cloud Firestore** database with two full CRUD features and real-time sync, a reworked live-GPS system, two motion/environment sensors (compass + pedometer) and an AI guide agent built on the Claude API with tool use.
+**Version 2.x** adds: user accounts with **Firebase Authentication**, a **Cloud Firestore** database with two full CRUD features and real-time sync, a reworked live-GPS system, two motion/environment sensors (compass + pedometer) and an AI guide agent built on **Gemini through Firebase AI Logic** with function calling.
 
 ---
 
@@ -62,7 +62,8 @@ Problems in 1.0 and how they are solved:
 - **Pedometer** (`sensors/StepCounter.kt`): `TYPE_STEP_COUNTER` with the `ACTIVITY_RECOGNITION` permission. The counter value is stored when a challenge starts; steps are shown live on the map and saved on completion (History + Statistics). Reboots are detected.
 
 ### 5. AI City Guide (agent)
-- `agent/ExplorerAgent.kt` implements an **agentic loop** on the Claude Messages API: the model can call app tools, the app executes them and returns the results, until the model gives a final answer (max 6 steps).
+- `agent/ExplorerAgent.kt` implements an **agentic loop**: the model can call app tools (function calling), the app executes them and returns the results, until the model gives a final answer (max 6 steps). The loop is provider-independent (`ChatBackend`) and unit tested with a fake model.
+- `agent/GeminiChatBackend.kt` connects it to **Gemini** (`gemini-3.8-flash`) through **Firebase AI Logic** (Gemini Developer API). There is **no API key in the app**: requests go through the Firebase project and are protected by **Firebase App Check**.
 - Tools (`agent/ExplorerTools.kt`), all scoped to the logged-in user:
 
 | Tool | What it does |
@@ -75,7 +76,8 @@ Problems in 1.0 and how they are solved:
 | `start_challenge` | starts a challenge to a place the agent found (only after the user agrees) |
 
 - The chat screen shows which tools the guide used, and an "Open map" button when it started a challenge.
-- The API key is read from `local.properties` into `BuildConfig` (never committed). Without a key the screen explains how to add one.
+- Errors (App Check, AI Logic not enabled, quota, no internet) are turned into clear instructions in the chat (`AiErrors`).
+- The model can be changed with `GEMINI_MODEL=...` in `local.properties`.
 
 ---
 
@@ -197,7 +199,7 @@ app/src/main/java/com/example/cityexplorerchallenge/
 ├── location/                   LocationTracker (live GPS), PermissionGate, CompletionRules
 ├── sensors/                    CompassSensor, StepCounter
 ├── places/                     My places CRUD: list + add/edit form + validation
-└── agent/                      AI guide: agent loop, Claude API client, tools, chat UI
+└── agent/                      AI guide: agent loop, Gemini backend (Firebase AI Logic), tools, chat UI
 ```
 
 The code separates three responsibilities:
@@ -219,13 +221,13 @@ Activities handle only UI and the user flow.
 | Language | Kotlin (AGP 9 built-in Kotlin) |
 | Min / Target SDK | 34 / 36 |
 | UI | XML layouts, RecyclerView + ListAdapter/DiffUtil, Material Components (TextInputLayout, FAB), custom drawables and dialogs |
-| Backend | Firebase (BoM 35.1): Authentication + Cloud Firestore |
+| Backend | Firebase (BoM 34.19): Authentication + Cloud Firestore |
 | Database | Firestore collections per user, transactions, batched writes, real-time snapshot listeners, offline cache |
 | Security | Firebase Auth, Firestore security rules with data validation (`firestore.rules`) |
 | Location | Fused Location Provider: continuous updates, `CurrentLocationRequest`, `SettingsClient` |
 | Sensors | Rotation vector / accelerometer + magnetometer (compass), step counter (pedometer) |
-| Networking | OkHttp 4.12 (Overpass API, Claude API) |
-| AI | Claude Messages API with tool use (agentic loop) |
+| Networking | OkHttp 4.12 (Overpass API) |
+| AI | Gemini via Firebase AI Logic, function calling (agentic loop), Firebase App Check |
 | Concurrency | Coroutines, `Flow`, `callbackFlow`, `lifecycleScope`, `repeatOnLifecycle` |
 | Maps | Leaflet.js 1.9.4 + OpenStreetMap tiles in `WebView`, updated through `evaluateJavascript` |
 | Testing | JUnit 4, kotlinx-coroutines-test (31 local unit tests) |
@@ -248,9 +250,9 @@ The JSON response is parsed manually:
 - the type is mapped to one of the 7 app categories;
 - duplicates are removed and places are sorted by distance.
 
-### Claude API (AI guide)
+### Firebase AI Logic (AI guide)
 
-`POST https://api.anthropic.com/v1/messages` with the model from `BuildConfig.CLAUDE_MODEL` (default `claude-haiku-5-5`), the tool definitions and the conversation. Errors from the API are shown in the chat; the conversation is rolled back so it stays valid.
+The Firebase AI SDK sends the conversation, the system instructions and the function declarations to Gemini (Gemini Developer API backend). Function calls requested by the model are executed in the app and their results are sent back. Errors are shown in the chat; a failed turn is rolled back so the conversation stays valid.
 
 ---
 
@@ -286,7 +288,7 @@ The app is designed to always remain usable:
 | Network or Overpass error | Challenge generated from the user's saved places |
 | No places found | Empty state with a clear message |
 | No compass / step sensor | Hidden arrow / explanatory text, rest of the app unaffected |
-| Missing Claude API key or API error | Explanation in the chat screen |
+| AI Logic not enabled, App Check, quota | Explanation in the chat screen |
 | Firebase error (no internet, rules) | `launchUi {}` shows a clear message instead of crashing |
 | Wrong password / email taken / weak password | Message under the right field |
 | Challenge older than 24 h | Moved to history as *Expired*, dialog offers a new one |
@@ -319,15 +321,14 @@ Local unit tests (`app/src/test`, run with `./gradlew testDebugUnitTest` or righ
    5. *Firestore → Rules*: paste the content of **`firestore.rules`** and press *Publish*.
 
    Without `google-services.json` the project still syncs and runs, but the login screen explains that Firebase is not set up.
-3. *(For the AI guide)* add your key to `local.properties` in the project root (this file is git-ignored):
-   ```
-   CLAUDE_API_KEY=sk-ant-...
-   # optional: CLAUDE_MODEL=claude-sonnet-5-5
-   ```
+3. *(For the AI guide)* in the Firebase console:
+   1. *AI Services → AI Logic → Get started* → choose **Gemini Developer API**.
+   2. Run the app once and open **AI Guide**; in Logcat search for `DebugAppCheckProvider` and copy the debug secret.
+   3. *Security → App Check → Apps* → your Android app → ⋮ → **Manage debug tokens** → add the secret.
 4. Sync Gradle and run the `app` configuration on Android 14 (API 34) or newer.
 5. Create an account, allow location (precise) and physical activity.
 6. Tap **New Challenge**, then **Open Map** and walk; the challenge completes automatically inside the green zone.
 
 **Testing on an emulator:** set a location in *Extended Controls → Location* (or play a GPX route to see live updates). Move it inside the 150 m zone to see auto-completion. Use *Extended Controls → Virtual sensors* to rotate the device and test the compass. The emulator has no real step counter, so steps show as unavailable there; test the pedometer on a physical phone.
 
-> Note: the API key is embedded in the APK at build time, which is fine for a course project. A production app would call the API through its own backend.
+> Note: the App Check *debug* provider is used for testing. A published app would use the Play Integrity provider.

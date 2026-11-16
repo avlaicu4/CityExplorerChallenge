@@ -41,7 +41,7 @@
                 android:id="@+id/tvAgentStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Powered by Claude · uses your real places"
+                android:text="Gemini via Firebase AI Logic · uses your real places"
                 android:textColor="@color/app_muted_text"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -63,7 +63,7 @@
         android:layout_margin="16dp"
         android:background="@drawable/bg_challenge_card"
         android:padding="16dp"
-        android:text="The AI guide needs an API key.\nAdd this line to local.properties (project root) and rebuild:\nCLAUDE_API_KEY=sk-ant-..."
+        android:text="The AI guide is not available yet."
         android:textColor="@color/app_text"
         android:visibility="gone" />
 

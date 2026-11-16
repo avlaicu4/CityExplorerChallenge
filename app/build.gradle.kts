@@ -13,7 +13,7 @@ if (file("google-services.json").exists()) {
     logger.warn("app/google-services.json is missing: Firebase login and database are disabled until you add it.")
 }
 
-// Secrets live in local.properties (ignored by git), never in source code.
+// Local settings live in local.properties (ignored by git).
 val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -36,15 +36,11 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Gemini model used by the AI guide (Firebase AI Logic). Can be changed in local.properties.
         buildConfigField(
             "String",
-            "CLAUDE_API_KEY",
-            "\"${localProperties.getProperty("CLAUDE_API_KEY", "")}\""
-        )
-        buildConfigField(
-            "String",
-            "CLAUDE_MODEL",
-            "\"${localProperties.getProperty("CLAUDE_MODEL", "claude-haiku-5-5")}\""
+            "GEMINI_MODEL",
+            "\"${localProperties.getProperty("GEMINI_MODEL", "gemini-3.8-flash")}\""
         )
     }
 
@@ -95,6 +91,9 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
+    implementation(libs.firebase.ai)                    // Gemini (AI guide), no API key in the app
+    implementation(libs.firebase.appcheck.debug)        // App Check debug provider (emulator/testing)
+    implementation(libs.kotlinx.serialization.json)     // JSON types used by firebase-ai
     implementation(libs.kotlinx.coroutines.play.services) // Task.await()
 
     testImplementation(libs.junit)

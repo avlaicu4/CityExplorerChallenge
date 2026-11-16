@@ -38,70 +38,55 @@ class ExplorerTools(
         return starter.currentLocation().copy(timeMillis = System.currentTimeMillis()).also { cachedFix = it }
     }
 
-    override fun definitions(): JSONArray = JSONArray()
-        .put(
-            tool(
-                "get_user_location",
-                "Get the user's current GPS position and its accuracy. is_demo=true means GPS is off " +
-                    "and a demo location is used.",
-                JSONObject()
+    override fun definitions(): List<ToolSpec> = listOf(
+        ToolSpec(
+            "get_user_location",
+            "Get the user's current GPS position and its accuracy. is_demo=true means GPS is off " +
+                "and a demo location is used."
+        ),
+        ToolSpec(
+            "search_nearby_places",
+            "Search real places around the user (OpenStreetMap + the user's saved places), sorted by " +
+                "distance. Each result has a place_id usable with start_challenge and a " +
+                "completed_before flag.",
+            listOf(
+                ParamSpec("category", ParamSpec.Type.STRING, "Optional category filter.",
+                    required = false, enumValues = Categories.ALL),
+                ParamSpec("radius_meters", ParamSpec.Type.INTEGER, "Search radius, 200-3000. Default 1600.",
+                    required = false),
+                ParamSpec("limit", ParamSpec.Type.INTEGER, "Max results, 1-20. Default 10.", required = false)
+            )
+        ),
+        ToolSpec(
+            "get_explorer_profile",
+            "The user's exploration statistics: completed challenges, categories, steps, recently " +
+                "visited places, average journal rating and the currently active challenge."
+        ),
+        ToolSpec(
+            "list_saved_places",
+            "List the places the user saved in 'My places', with distances from the user."
+        ),
+        ToolSpec(
+            "save_place",
+            "Save a place to the user's 'My places' list. Only call when the user asks to save it.",
+            listOf(
+                ParamSpec("name", ParamSpec.Type.STRING, "Name of the place."),
+                ParamSpec("category", ParamSpec.Type.STRING, "Category of the place.", enumValues = Categories.ALL),
+                ParamSpec("latitude", ParamSpec.Type.NUMBER, "Latitude in degrees."),
+                ParamSpec("longitude", ParamSpec.Type.NUMBER, "Longitude in degrees."),
+                ParamSpec("note", ParamSpec.Type.STRING, "Optional short note.", required = false)
+            )
+        ),
+        ToolSpec(
+            "start_challenge",
+            "Start a challenge to a place from search_nearby_places or list_saved_places. Replaces the " +
+                "user's current active challenge, so only call it after the user agreed.",
+            listOf(
+                ParamSpec("place_id", ParamSpec.Type.STRING, "place_id returned by a previous search."),
+                ParamSpec("reason", ParamSpec.Type.STRING, "One short sentence: why this place fits the user.")
             )
         )
-        .put(
-            tool(
-                "search_nearby_places",
-                "Search real places around the user (OpenStreetMap + the user's saved places), sorted by " +
-                    "distance. Each result has a place_id usable with start_challenge and a " +
-                    "completed_before flag.",
-                JSONObject()
-                    .put("category", JSONObject().put("type", "string").put("enum", JSONArray(Categories.ALL))
-                        .put("description", "Optional category filter."))
-                    .put("radius_meters", JSONObject().put("type", "integer")
-                        .put("description", "Search radius, 200-3000. Default 1600."))
-                    .put("limit", JSONObject().put("type", "integer")
-                        .put("description", "Max results, 1-20. Default 10."))
-            )
-        )
-        .put(
-            tool(
-                "get_explorer_profile",
-                "The user's exploration statistics: completed challenges, categories, steps, recently " +
-                    "visited places, average journal rating and the currently active challenge.",
-                JSONObject()
-            )
-        )
-        .put(
-            tool(
-                "list_saved_places",
-                "List the places the user saved in 'My places', with distances from the user.",
-                JSONObject()
-            )
-        )
-        .put(
-            tool(
-                "save_place",
-                "Save a place to the user's 'My places' list. Only call when the user asks to save it.",
-                JSONObject()
-                    .put("name", JSONObject().put("type", "string"))
-                    .put("category", JSONObject().put("type", "string").put("enum", JSONArray(Categories.ALL)))
-                    .put("latitude", JSONObject().put("type", "number"))
-                    .put("longitude", JSONObject().put("type", "number"))
-                    .put("note", JSONObject().put("type", "string").put("description", "Optional short note.")),
-                required = listOf("name", "category", "latitude", "longitude")
-            )
-        )
-        .put(
-            tool(
-                "start_challenge",
-                "Start a challenge to a place from search_nearby_places or list_saved_places. Replaces the " +
-                    "user's current active challenge, so only call it after the user agreed.",
-                JSONObject()
-                    .put("place_id", JSONObject().put("type", "string"))
-                    .put("reason", JSONObject().put("type", "string")
-                        .put("description", "One short sentence: why this place fits the user.")),
-                required = listOf("place_id", "reason")
-            )
-        )
+    )
 
     override suspend fun execute(name: String, input: JSONObject): String = when (name) {
         "get_user_location" -> getUserLocation()
@@ -213,16 +198,4 @@ class ExplorerTools(
         onChallengeStarted(challenge)
         return JSONObject().put("started", true).put("challenge", challenge.toJson()).toString()
     }
-
-    private fun tool(name: String, description: String, properties: JSONObject, required: List<String> = emptyList()) =
-        JSONObject()
-            .put("name", name)
-            .put("description", description)
-            .put(
-                "input_schema",
-                JSONObject()
-                    .put("type", "object")
-                    .put("properties", properties)
-                    .put("required", JSONArray(required))
-            )
 }

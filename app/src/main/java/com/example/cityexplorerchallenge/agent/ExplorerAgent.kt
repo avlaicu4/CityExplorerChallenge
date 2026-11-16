@@ -1,105 +1,106 @@
 package com.example.cityexplorerchallenge.agent
 
-import org.json.JSONArray
 import org.json.JSONObject
 
-/** Abstraction over the Messages API, so the agent loop can be unit tested with a fake. */
-interface MessagesApi {
-    suspend fun createMessage(request: JSONObject): JSONObject
+/** Description of one app function the AI may call (independent of the AI provider). */
+data class ToolSpec(
+    val name: String,
+    val description: String,
+    val params: List<ParamSpec> = emptyList()
+)
+
+data class ParamSpec(
+    val name: String,
+    val type: Type,
+    val description: String,
+    val required: Boolean = true,
+    val enumValues: List<String>? = null
+) {
+    enum class Type { STRING, INTEGER, NUMBER }
 }
 
 /** The tools the agent can call. Implemented by [ExplorerTools]. */
 interface AgentToolbox {
-    fun definitions(): JSONArray
+    fun definitions(): List<ToolSpec>
 
     /** Returns the tool result as text (usually JSON). Throwing = the tool failed. */
     suspend fun execute(name: String, input: JSONObject): String
+}
+
+/** A function call requested by the model. */
+data class ToolCall(val name: String, val args: JSONObject)
+
+/** What the model answered in one step: some text and/or function calls. */
+data class ModelTurn(val text: String?, val calls: List<ToolCall>)
+
+/** Result of one executed tool, sent back to the model. */
+data class ToolResult(val name: String, val output: String, val isError: Boolean)
+
+/**
+ * A chat with an AI model that supports function calling.
+ * Implemented with Gemini through Firebase AI Logic ([GeminiChatBackend]); faked in unit tests.
+ */
+interface ChatBackend {
+    suspend fun sendUserMessage(text: String): ModelTurn
+    suspend fun sendToolResults(results: List<ToolResult>): ModelTurn
+
+    /** Remembers the conversation before a user message, so a failed turn can be undone. */
+    fun checkpoint()
+    fun rollback()
+    fun reset()
 }
 
 class AgentException(message: String) : Exception(message)
 
 /**
  * A tool-using agent ("agentic loop"):
- *   1. send the conversation + tool definitions to Claude;
- *   2. if Claude answers with tool_use blocks, run those tools in the app
+ *   1. send the user's message to the model, together with the tool descriptions;
+ *   2. if the model asks for function calls, run those tools in the app
  *      (search OpenStreetMap, read stats, save a place, start a challenge...);
- *   3. send the tool results back and repeat, until Claude gives a final text answer.
+ *   3. send the results back and repeat, until the model gives a final text answer.
  */
 class ExplorerAgent(
-    private val api: MessagesApi,
-    private val toolbox: AgentToolbox,
-    private val model: String,
-    private val systemPrompt: String = DEFAULT_SYSTEM_PROMPT
+    private val backend: ChatBackend,
+    private val toolbox: AgentToolbox
 ) {
-    private val conversation = JSONArray()
-
     data class Reply(val text: String, val toolsUsed: List<String>)
 
     suspend fun send(userText: String): Reply {
-        val checkpoint = conversation.length()
+        backend.checkpoint()
         try {
-            conversation.put(JSONObject().put("role", "user").put("content", userText))
             val toolsUsed = mutableListOf<String>()
+            var turn = backend.sendUserMessage(userText)
 
             repeat(MAX_STEPS) {
-                val response = api.createMessage(
-                    JSONObject()
-                        .put("model", model)
-                        .put("max_tokens", MAX_TOKENS)
-                        .put("system", systemPrompt)
-                        .put("tools", toolbox.definitions())
-                        .put("messages", conversation)
-                )
-                val content = response.optJSONArray("content") ?: JSONArray()
-                conversation.put(JSONObject().put("role", "assistant").put("content", content))
-
-                if (response.optString("stop_reason") != "tool_use") {
-                    return Reply(extractText(content), toolsUsed)
+                if (turn.calls.isEmpty()) {
+                    return Reply(turn.text?.trim().orEmpty().ifEmpty { "(no answer)" }, toolsUsed)
                 }
-
-                val results = JSONArray()
-                for (i in 0 until content.length()) {
-                    val block = content.optJSONObject(i) ?: continue
-                    if (block.optString("type") != "tool_use") continue
-                    val name = block.optString("name")
-                    toolsUsed += name
-                    val result = JSONObject()
-                        .put("type", "tool_result")
-                        .put("tool_use_id", block.optString("id"))
+                val results = turn.calls.map { call ->
+                    toolsUsed += call.name
                     try {
-                        result.put("content", toolbox.execute(name, block.optJSONObject("input") ?: JSONObject()))
+                        ToolResult(call.name, toolbox.execute(call.name, call.args), isError = false)
                     } catch (e: Exception) {
                         // The model sees the error and can recover (e.g. retry with other arguments).
-                        result.put("content", "Error: ${e.message}").put("is_error", true)
+                        ToolResult(call.name, "Error: ${e.message}", isError = true)
                     }
-                    results.put(result)
                 }
-                conversation.put(JSONObject().put("role", "user").put("content", results))
+                turn = backend.sendToolResults(results)
             }
+            backend.rollback() // do not keep a half-finished turn in the history
             return Reply("That took too many steps. Could you ask in a simpler way?", toolsUsed)
         } catch (e: Exception) {
-            // Roll back so the conversation stays valid (alternating user/assistant turns).
-            while (conversation.length() > checkpoint) conversation.remove(conversation.length() - 1)
+            // Undo the failed turn so the conversation stays valid.
+            backend.rollback()
             throw e
         }
     }
 
-    fun reset() {
-        while (conversation.length() > 0) conversation.remove(conversation.length() - 1)
-    }
-
-    private fun extractText(content: JSONArray): String = buildList {
-        for (i in 0 until content.length()) {
-            val block = content.optJSONObject(i) ?: continue
-            if (block.optString("type") == "text") add(block.optString("text"))
-        }
-    }.joinToString("\n").trim().ifEmpty { "(no answer)" }
+    fun reset() = backend.reset()
 
     companion object {
         const val MAX_STEPS = 6
-        const val MAX_TOKENS = 1024
 
-        val DEFAULT_SYSTEM_PROMPT = """
+        val SYSTEM_PROMPT = """
             You are the City Explorer Guide inside an Android app that turns walking through a city
             into location-based challenges. You help the user decide where to go next, explain
             places, and manage their saved places.

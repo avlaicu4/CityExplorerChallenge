@@ -26,7 +26,7 @@ import com.example.cityexplorerchallenge.location.LocationTracker
 import com.example.cityexplorerchallenge.location.PermissionGate
 import kotlinx.coroutines.launch
 
-/** Chat screen for the AI City Guide (Claude + app tools). */
+/** Chat screen for the AI City Guide (Gemini through Firebase AI Logic + app tools). */
 class AgentActivity : AppCompatActivity() {
     private lateinit var agent: ExplorerAgent
     private val messages = mutableListOf<ChatMessage>()
@@ -57,13 +57,23 @@ class AgentActivity : AppCompatActivity() {
         val tools = ExplorerTools(this, userId) {
             runOnUiThread { openMapButton.visibility = View.VISIBLE }
         }
-        agent = ExplorerAgent(ClaudeMessagesApi(BuildConfig.CLAUDE_API_KEY), tools, BuildConfig.CLAUDE_MODEL)
-
-        if (BuildConfig.CLAUDE_API_KEY.isBlank()) {
-            findViewById<TextView>(R.id.tvAgentNoKey).visibility = View.VISIBLE
+        val backend = try {
+            GeminiChatBackend(BuildConfig.GEMINI_MODEL, ExplorerAgent.SYSTEM_PROMPT, tools.definitions())
+        } catch (e: Exception) {
+            null // Firebase not configured
+        }
+        if (backend == null) {
+            findViewById<TextView>(R.id.tvAgentNoKey).apply {
+                text = "The AI guide uses Firebase AI Logic. Add google-services.json and enable " +
+                    "AI Logic in the Firebase console, then run the app again."
+                visibility = View.VISIBLE
+            }
             input.isEnabled = false
             sendButton.isEnabled = false
+            greet()
+            return
         }
+        agent = ExplorerAgent(backend, tools)
 
         sendButton.setOnClickListener { sendCurrentInput() }
         input.setOnEditorActionListener { _, actionId, _ ->
@@ -90,6 +100,10 @@ class AgentActivity : AppCompatActivity() {
         PermissionGate(this, LocationTracker(this)).request { }
     }
 
+    companion object {
+        private const val STATUS_IDLE = "Gemini via Firebase AI Logic · uses your real places"
+    }
+
     private fun greet() {
         val name = Session.username
         addMessage(
@@ -109,7 +123,7 @@ class AgentActivity : AppCompatActivity() {
     }
 
     private fun send(text: String) {
-        if (isWaiting || BuildConfig.CLAUDE_API_KEY.isBlank()) return
+        if (isWaiting || !::agent.isInitialized) return
         isWaiting = true
         sendButton.isEnabled = false
         findViewById<View>(R.id.suggestionsScroll).visibility = View.GONE
@@ -124,13 +138,13 @@ class AgentActivity : AppCompatActivity() {
                 addMessage(
                     ChatMessage(
                         ChatMessage.Role.ERROR,
-                        "I couldn't reach the guide: ${e.message ?: "network error"}. Please try again."
+                        AiErrors.message(e)
                     )
                 )
             } finally {
                 isWaiting = false
                 sendButton.isEnabled = true
-                status.text = "Powered by Claude · uses your real places"
+                status.text = STATUS_IDLE
             }
         }
     }

@@ -1,26 +1,37 @@
 package com.example.cityexplorerchallenge.agent
 
 import kotlinx.coroutines.test.runTest
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Tests the agentic loop with a fake API: no network, no API key needed. */
+/** Tests the agentic loop with a fake model: no network, no Firebase needed. */
 class ExplorerAgentTest {
 
-    private class FakeApi(private val responses: MutableList<JSONObject>) : MessagesApi {
-        val requests = mutableListOf<JSONObject>()
-        override suspend fun createMessage(request: JSONObject): JSONObject {
-            requests += JSONObject(request.toString()) // snapshot
-            return responses.removeAt(0)
+    private class FakeBackend(private val turns: MutableList<ModelTurn>) : ChatBackend {
+        val sentResults = mutableListOf<List<ToolResult>>()
+        var rollbacks = 0
+        var failOnUserMessage = false
+
+        override suspend fun sendUserMessage(text: String): ModelTurn {
+            if (failOnUserMessage) throw AgentException("offline")
+            return turns.removeAt(0)
         }
+
+        override suspend fun sendToolResults(results: List<ToolResult>): ModelTurn {
+            sentResults += results
+            return turns.removeAt(0)
+        }
+
+        override fun checkpoint() = Unit
+        override fun rollback() { rollbacks++ }
+        override fun reset() = Unit
     }
 
     private class FakeTools : AgentToolbox {
         val calls = mutableListOf<Pair<String, JSONObject>>()
-        override fun definitions() = JSONArray()
+        override fun definitions() = emptyList<ToolSpec>()
         override suspend fun execute(name: String, input: JSONObject): String {
             calls += name to input
             if (name == "broken") throw IllegalStateException("boom")
@@ -28,70 +39,49 @@ class ExplorerAgentTest {
         }
     }
 
-    private fun toolUse(id: String, name: String, input: JSONObject = JSONObject()) = JSONObject()
-        .put("stop_reason", "tool_use")
-        .put(
-            "content",
-            JSONArray().put(JSONObject().put("type", "tool_use").put("id", id).put("name", name).put("input", input))
-        )
-
-    private fun text(answer: String) = JSONObject()
-        .put("stop_reason", "end_turn")
-        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", answer)))
+    private fun call(name: String, args: JSONObject = JSONObject()) = ModelTurn(null, listOf(ToolCall(name, args)))
+    private fun text(answer: String) = ModelTurn(answer, emptyList())
 
     @Test
     fun runsToolsThenReturnsFinalText() = runTest {
-        val api = FakeApi(mutableListOf(toolUse("t1", "search_nearby_places"), text("Go to Cafe X!")))
+        val backend = FakeBackend(mutableListOf(call("search_nearby_places", JSONObject().put("limit", 3)), text("Go to Cafe X!")))
         val tools = FakeTools()
-        val agent = ExplorerAgent(api, tools, model = "test-model", systemPrompt = "sys")
 
-        val reply = agent.send("I want coffee")
+        val reply = ExplorerAgent(backend, tools).send("I want coffee")
 
         assertEquals("Go to Cafe X!", reply.text)
         assertEquals(listOf("search_nearby_places"), reply.toolsUsed)
-        assertEquals(1, tools.calls.size)
-        // Second request must contain: user, assistant(tool_use), user(tool_result)
-        val messages = api.requests[1].getJSONArray("messages")
-        assertEquals(3, messages.length())
-        val toolResult = messages.getJSONObject(2).getJSONArray("content").getJSONObject(0)
-        assertEquals("tool_result", toolResult.getString("type"))
-        assertEquals("t1", toolResult.getString("tool_use_id"))
+        assertEquals(3, tools.calls.single().second.getInt("limit"))
+        val result = backend.sentResults.single().single()
+        assertEquals("search_nearby_places", result.name)
+        assertTrue(result.output.contains("Cafe X"))
+        assertEquals(0, backend.rollbacks)
     }
 
     @Test
     fun toolErrors_areReportedToTheModel() = runTest {
-        val api = FakeApi(mutableListOf(toolUse("t1", "broken"), text("Sorry, try again later.")))
-        val agent = ExplorerAgent(api, FakeTools(), model = "m", systemPrompt = "s")
+        val backend = FakeBackend(mutableListOf(call("broken"), text("Sorry, try again later.")))
+        ExplorerAgent(backend, FakeTools()).send("hi")
 
-        agent.send("hi")
-
-        val result = api.requests[1].getJSONArray("messages").getJSONObject(2)
-            .getJSONArray("content").getJSONObject(0)
-        assertTrue(result.getBoolean("is_error"))
-        assertTrue(result.getString("content").contains("boom"))
+        val result = backend.sentResults.single().single()
+        assertTrue(result.isError)
+        assertTrue(result.output.contains("boom"))
     }
 
     @Test
-    fun apiFailure_rollsBackConversation() = runTest {
-        val failing = object : MessagesApi {
-            var fail = true
-            override suspend fun createMessage(request: JSONObject): JSONObject {
-                if (fail) throw AgentException("offline")
-                assertEquals(1, request.getJSONArray("messages").length()) // no dangling user turn
-                return text("ok")
-            }
-        }
-        val agent = ExplorerAgent(failing, FakeTools(), model = "m", systemPrompt = "s")
-        runCatching { agent.send("first") }
-        failing.fail = false
-        assertEquals("ok", agent.send("second").text)
+    fun apiFailure_rollsBackAndRethrows() = runTest {
+        val backend = FakeBackend(mutableListOf()).apply { failOnUserMessage = true }
+        val error = runCatching { ExplorerAgent(backend, FakeTools()).send("first") }.exceptionOrNull()
+        assertTrue(error is AgentException)
+        assertEquals(1, backend.rollbacks)
     }
 
     @Test
     fun stopsAfterMaxSteps() = runTest {
-        val responses = MutableList(ExplorerAgent.MAX_STEPS) { toolUse("t$it", "search_nearby_places") }
-        val agent = ExplorerAgent(FakeApi(responses), FakeTools(), model = "m", systemPrompt = "s")
-        val reply = agent.send("loop forever")
+        val turns = MutableList(ExplorerAgent.MAX_STEPS + 1) { call("search_nearby_places") }
+        val backend = FakeBackend(turns)
+        val reply = ExplorerAgent(backend, FakeTools()).send("loop forever")
         assertEquals(ExplorerAgent.MAX_STEPS, reply.toolsUsed.size)
+        assertEquals(1, backend.rollbacks)
     }
 }
