@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "456484301223",
+    "project_id": "cityexplorer-a8983",
+    "storage_bucket": "cityexplorer-a8983.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:456484301223:android:604721a12ee166209c2e82",
+        "android_client_info": {
+          "package_name": "com.example.cityexplorerchallenge"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBXGHqYEIXkp5l4QhK9SZL9lbgVVqQ2zSY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

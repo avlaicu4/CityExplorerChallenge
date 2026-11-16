@@ -71,6 +71,14 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        // Some Google libraries are compiled with a newer Kotlin than the one bundled with AGP.
+        // Their public API is plain Java, so reading their Kotlin metadata is not needed.
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
