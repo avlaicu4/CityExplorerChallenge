@@ -1,40 +1,67 @@
 package com.example.cityexplorerchallenge
 
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class OverpassPlacesClient {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(18, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(28, TimeUnit.SECONDS)
         .build()
 
     /**
-     * Blocking network call: always invoke from Dispatchers.IO.
-     * Results are cached for a few minutes per area, and several Overpass servers are tried in turn
-     * (the main server rejects many automated clients with HTTP 406/429).
+     * Public Overpass servers are often overloaded (HTTP 502/504, timeouts), so all of them are
+     * asked IN PARALLEL and the first valid answer wins; the other requests are cancelled.
+     * Results are cached for a few minutes per area.
      */
-    fun fetchNearbyPlaces(latitude: Double, longitude: Double, radiusMeters: Int = DEFAULT_RADIUS_METERS): List<Place> {
+    suspend fun fetchNearbyPlaces(
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Int = DEFAULT_RADIUS_METERS
+    ): List<Place> {
         val r = radiusMeters.coerceIn(100, MAX_RADIUS_METERS)
         cachedPlaces(latitude, longitude, r)?.let { return it }
 
-        var lastError: Exception? = null
-        for (endpoint in ENDPOINTS) {
-            try {
-                val places = fetchFrom(endpoint, latitude, longitude, r)
-                cache = CacheEntry(latitude, longitude, r, System.currentTimeMillis(), places)
-                return places
-            } catch (e: Exception) {
-                Log.w(TAG, "Overpass server failed: $endpoint (${e.message})")
-                lastError = e
+        val places = coroutineScope {
+            val firstSuccess = CompletableDeferred<List<Place>>()
+            var lastError: Exception? = null
+            val requests = ENDPOINTS.map { endpoint ->
+                launch {
+                    try {
+                        firstSuccess.complete(fetchFrom(endpoint, latitude, longitude, r))
+                    } catch (e: Exception) {
+                        if (firstSuccess.isActive) Log.w(TAG, "Overpass server failed: $endpoint (${e.message})")
+                        lastError = e
+                    }
+                }
             }
+            // When every server has failed, report the last error.
+            launch {
+                requests.joinAll()
+                firstSuccess.completeExceptionally(lastError ?: IllegalStateException("No Overpass server available"))
+            }
+            val result = firstSuccess.await()
+            coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() } // stop the slower servers
+            result
         }
-        throw lastError ?: IllegalStateException("No Overpass server available")
+        cache = CacheEntry(latitude, longitude, r, System.currentTimeMillis(), places)
+        return places
     }
 
     /** Places found less than [CACHE_MILLIS] ago within ~200 m of here, re-measured from the new position. */
@@ -49,20 +76,22 @@ class OverpassPlacesClient {
             .sortedBy { it.distanceMeters }
     }
 
-    private fun fetchFrom(endpoint: String, latitude: Double, longitude: Double, r: Int): List<Place> {
+    private suspend fun fetchFrom(endpoint: String, latitude: Double, longitude: Double, r: Int): List<Place> {
+        // The area is searched once (named elements around the user), then filtered by type.
         val query = """
-            [out:json][timeout:15];
+            [out:json][timeout:25];
+            nwr(around:$r,$latitude,$longitude)["name"]->.named;
             (
-              node(around:$r,$latitude,$longitude)["name"]["amenity"];
-              node(around:$r,$latitude,$longitude)["name"]["tourism"];
-              node(around:$r,$latitude,$longitude)["name"]["leisure"];
-              node(around:$r,$latitude,$longitude)["name"]["historic"];
-              node(around:$r,$latitude,$longitude)["name"]["shop"];
-              way(around:$r,$latitude,$longitude)["name"]["amenity"];
-              way(around:$r,$latitude,$longitude)["name"]["tourism"];
-              way(around:$r,$latitude,$longitude)["name"]["leisure"];
-              way(around:$r,$latitude,$longitude)["name"]["historic"];
-              way(around:$r,$latitude,$longitude)["name"]["shop"];
+              node.named["amenity"];
+              node.named["tourism"];
+              node.named["leisure"];
+              node.named["historic"];
+              node.named["shop"];
+              way.named["amenity"];
+              way.named["tourism"];
+              way.named["leisure"];
+              way.named["historic"];
+              way.named["shop"];
             );
             out center 60;
         """.trimIndent()
@@ -77,7 +106,7 @@ class OverpassPlacesClient {
             .header("Accept-Language", "en-US,en;q=0.9")
             .build()
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
                 error("Overpass error: HTTP ${response.code}")
             }
@@ -162,10 +191,11 @@ class OverpassPlacesClient {
         private const val USER_AGENT =
             "CityExplorerChallenge/2.1 (Android student project; +https://github.com/avlaicu4/cityexplorerchallenge)"
 
-        /** Public Overpass servers, tried in this order. */
+        /** Public Overpass servers, all asked at the same time. */
         private val ENDPOINTS = listOf(
-            "https://overpass.kumi.systems/api/interpreter",
             "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
             "https://overpass.private.coffee/api/interpreter"
         )
 
@@ -173,4 +203,16 @@ class OverpassPlacesClient {
         @Volatile
         private var cache: CacheEntry? = null
     }
+}
+
+/** OkHttp call as a cancellable suspend function: cancelling the coroutine cancels the HTTP request. */
+private suspend fun Call.await(): Response = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onResponse(call: Call, response: Response) =
+            continuation.resume(response) { _ -> response.close() } // close it if nobody waits anymore
+        override fun onFailure(call: Call, e: IOException) {
+            if (continuation.isActive) continuation.resumeWithException(e)
+        }
+    })
 }
