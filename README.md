@@ -4,7 +4,7 @@
 
 Final project for the **Mobile App Development** course.
 
-**Version 2.0** adds: user accounts with login, a Room database with two full CRUD features, a reworked live-GPS system, two motion/environment sensors (compass + pedometer) and an AI guide agent built on the Claude API with tool use.
+**Version 2.x** adds: user accounts with **Firebase Authentication**, a **Cloud Firestore** database with two full CRUD features and real-time sync, a reworked live-GPS system, two motion/environment sensors (compass + pedometer) and an AI guide agent built on the Claude API with tool use.
 
 ---
 
@@ -26,17 +26,19 @@ Final project for the **Mobile App Development** course.
 
 ## What's new in 2.0
 
-### 1. Accounts and login
-- **Register / Login / Logout / Delete account** screens (`auth/`).
-- Passwords are never stored: each user gets a random 16-byte salt and a **PBKDF2-HMAC-SHA256** hash (120 000 iterations), compared in constant time.
-- Validation for username, email, password strength and confirmation, shown per field.
-- Login works with username **or** email; the error message does not reveal whether an account exists.
-- Every challenge, saved place and journal entry belongs to a user (foreign keys with `ON DELETE CASCADE`), so two accounts on the same phone never see each other's data.
+### 1. Accounts and login (Firebase Authentication)
+- **Register / Login / Logout / Forgot password / Delete account** screens (`auth/`), using Firebase email + password accounts. Firebase keeps the session between app restarts.
+- Passwords never touch the app's database: Firebase stores and hashes them on its servers.
+- **Unique usernames**: registration reserves `usernames/{name}` in a Firestore **transaction**; if the name is taken, the new Firebase account is rolled back.
+- **Forgot password?** sends a Firebase reset email.
+- **Delete account** asks for the password again (Firebase re-authentication), deletes all the user's Firestore documents, then the Firebase account.
+- Validation for username, email, password strength and confirmation, shown per field; Firebase errors are translated into clear messages.
+- Every document lives under `users/{uid}` and the **security rules** (`firestore.rules`) allow access only to the owner.
 
-### 2. CRUD (Room database)
+### 2. CRUD (Cloud Firestore)
 | Feature | Create | Read | Update | Delete |
 |---|---|---|---|---|
-| **My places** (`SavedPlacesActivity`, `EditPlaceActivity`) | "+ Add place" form, can fill coordinates from GPS | live list (Room `Flow` + `RecyclerView`) with distance | "Edit" | "Delete" with confirmation |
+| **My places** (`SavedPlacesActivity`, `EditPlaceActivity`) | "+ Add place" form, can fill coordinates from GPS | real-time list (Firestore snapshot listener → `Flow` → `RecyclerView`) with distance | "Edit" | "Delete" with confirmation |
 | **Challenge journal** (`HistoryActivity`) | "Add journal": 1–5 star rating + impressions | shown on each history card, average in Statistics | "Edit journal" | "Remove note"; "Delete" removes the whole history entry |
 
 Saved places also take part in challenge generation (+20 score) and can be started directly as a challenge.
@@ -189,8 +191,9 @@ app/src/main/java/com/example/cityexplorerchallenge/
 ├── ChallengeModels.kt          Place, Challenge, categories, Haversine, bearing
 ├── OverpassPlacesClient.kt     Network layer: Overpass query + parsing
 ├── SystemBars.kt               Edge-to-edge insets (status bar / keyboard)
-├── auth/                       Login, Register, SessionManager, PBKDF2 hashing, validation
-├── data/                       Room: entities, DAOs, AppDatabase, ChallengeRepository
+├── UiErrors.kt                 launchUi {}: coroutines that show Firebase errors instead of crashing
+├── auth/                       Firebase Auth: Login, Register, Session, AuthRepository, validation
+├── data/                       Firestore: models + mappers, ChallengeRepository, SavedPlaceRepository
 ├── location/                   LocationTracker (live GPS), PermissionGate, CompletionRules
 ├── sensors/                    CompassSensor, StepCounter
 ├── places/                     My places CRUD: list + add/edit form + validation
@@ -200,12 +203,12 @@ app/src/main/java/com/example/cityexplorerchallenge/
 The code separates three responsibilities:
 - **Network layer** – `OverpassPlacesClient` (no Android UI dependencies).
 - **Logic layer** – `ChallengeEngine` (pure Kotlin, independent of Android, easy to test).
-- **Data layer** – Room (`data/`) behind `ChallengeRepository`, plus the models in `ChallengeModels`.
+- **Data layer** – Cloud Firestore behind `ChallengeRepository` and `SavedPlaceRepository` (`data/`), plus the models in `ChallengeModels`.
 
 Activities handle only UI and the user flow.
 
 **Data flow when generating a challenge:**
-`MainActivity` → `PermissionGate` (permission + location settings) → `ChallengeStarter`: `LocationTracker.getBestLocation()` → `OverpassPlacesClient` (`Dispatchers.IO`) + saved places from Room → `ChallengeEngine.generate()` → step-counter baseline → `ChallengeRepository.saveActiveChallenge()` → UI update.
+`MainActivity` → `PermissionGate` (permission + location settings) → `ChallengeStarter`: `LocationTracker.getBestLocation()` → `OverpassPlacesClient` (`Dispatchers.IO`) + saved places from Firestore → `ChallengeEngine.generate()` → step-counter baseline → `ChallengeRepository.saveActiveChallenge()` → UI update.
 
 ---
 
@@ -216,8 +219,9 @@ Activities handle only UI and the user flow.
 | Language | Kotlin (AGP 9 built-in Kotlin) |
 | Min / Target SDK | 34 / 36 |
 | UI | XML layouts, RecyclerView + ListAdapter/DiffUtil, Material Components (TextInputLayout, FAB), custom drawables and dialogs |
-| Database | Room 2.8 (KSP) – 4 tables, foreign keys, `Flow` queries, `@Relation` |
-| Security | PBKDF2-HMAC-SHA256 password hashing, per-user data isolation |
+| Backend | Firebase (BoM 35.1): Authentication + Cloud Firestore |
+| Database | Firestore collections per user, transactions, batched writes, real-time snapshot listeners, offline cache |
+| Security | Firebase Auth, Firestore security rules with data validation (`firestore.rules`) |
 | Location | Fused Location Provider: continuous updates, `CurrentLocationRequest`, `SettingsClient` |
 | Sensors | Rotation vector / accelerometer + magnetometer (compass), step counter (pedometer) |
 | Networking | OkHttp 4.12 (Overpass API, Claude API) |
@@ -252,16 +256,20 @@ The JSON response is parsed manually:
 
 ## Data Persistence
 
-Room database `city_explorer.db`:
+**Cloud Firestore** (with Firestore's built-in offline cache):
 
-| Table | Content | Relations |
-|---|---|---|
-| `users` | username, email (both unique), password hash, salt | – |
-| `challenges` | active / completed / expired challenges, reasoning, steps, source (algorithm, saved place, AI guide) | `userId` → users (cascade) |
-| `saved_places` | user's own places (name, category, coordinates, note) | `userId` → users (cascade) |
-| `journal_entries` | rating 1–5 + impressions, one per challenge | `challengeId` → challenges (cascade) |
+```
+users/{uid}                     username, email, createdAt
+users/{uid}/challenges/{id}     active / completed / expired challenge, reasoning, steps, source,
+                                + optional "journal" map { rating 1-5, note, createdAt, updatedAt }
+users/{uid}/savedPlaces/{id}    name, category, latitude, longitude, note, createdAt, updatedAt
+usernames/{lowercaseName}       uid   (keeps usernames unique)
+```
 
-Small UI counters (recent suggestions for anti-repetition, skip counter) stay in per-user `SharedPreferences`; the session stores only the logged-in user id.
+- Every user only reads/writes `users/{his uid}`, enforced by **`firestore.rules`**, which also validate the data (coordinates in range, rating 1–5, text lengths, valid status).
+- History and *My places* use **snapshot listeners**, so the lists update in real time, also across devices.
+- Writes appear instantly from the local cache; offline they are queued and synced when the connection returns.
+- Small UI counters (recent suggestions for anti-repetition, skip counter) stay in per-user `SharedPreferences`.
 
 ---
 
@@ -279,6 +287,8 @@ The app is designed to always remain usable:
 | No places found | Empty state with a clear message |
 | No compass / step sensor | Hidden arrow / explanatory text, rest of the app unaffected |
 | Missing Claude API key or API error | Explanation in the chat screen |
+| Firebase error (no internet, rules) | `launchUi {}` shows a clear message instead of crashing |
+| Wrong password / email taken / weak password | Message under the right field |
 | Challenge older than 24 h | Moved to history as *Expired*, dialog offers a new one |
 
 Each case is communicated to the user through a Toast message.
@@ -292,7 +302,8 @@ Local unit tests (`app/src/test`, run with `./gradlew testDebugUnitTest` or righ
 - `ChallengeEngineTest` – scoring, preferred category, anti-repetition, saved-place bonus, tie-break, difficulty, time of day
 - `GeoMathTest` – Haversine, bearing, cardinal directions, compass arrow and smoothing, step difference
 - `CompletionRulesTest` – radius, accuracy, demo location, steps on completion, 24 h expiration
-- `AuthAndValidationTest` – PBKDF2 hashing (salt, verification), username/email/password rules, coordinate validation
+- `AuthAndValidationTest` – username/email/password rules, coordinate validation
+- `FirestoreMappingTest` – Firestore ⇄ Kotlin mapping (Long/Double types), embedded journal, history order, statistics
 - `ExplorerAgentTest` – agent loop with a fake API: tool execution, tool errors, rollback on API failure, step limit
 
 ---
@@ -300,14 +311,22 @@ Local unit tests (`app/src/test`, run with `./gradlew testDebugUnitTest` or righ
 ## Build and Run
 
 1. Clone the repository and open it in **Android Studio**.
-2. *(For the AI guide)* add your key to `local.properties` in the project root (this file is git-ignored):
+2. **Firebase setup** (once):
+   1. [console.firebase.google.com](https://console.firebase.google.com) → *Add project*.
+   2. *Add app → Android*, package name `com.example.cityexplorerchallenge`, download **`google-services.json`** and put it in the **`app/`** folder.
+   3. *Build → Authentication → Get started → Sign-in method* → enable **Email/Password**.
+   4. *Build → Firestore Database → Create database* (any location, production mode).
+   5. *Firestore → Rules*: paste the content of **`firestore.rules`** and press *Publish*.
+
+   Without `google-services.json` the project still syncs and runs, but the login screen explains that Firebase is not set up.
+3. *(For the AI guide)* add your key to `local.properties` in the project root (this file is git-ignored):
    ```
    CLAUDE_API_KEY=sk-ant-...
    # optional: CLAUDE_MODEL=claude-sonnet-5-5
    ```
-3. Sync Gradle and run the `app` configuration on Android 14 (API 34) or newer.
-4. Create an account, allow location (precise) and physical activity.
-5. Tap **New Challenge**, then **Open Map** and walk; the challenge completes automatically inside the green zone.
+4. Sync Gradle and run the `app` configuration on Android 14 (API 34) or newer.
+5. Create an account, allow location (precise) and physical activity.
+6. Tap **New Challenge**, then **Open Map** and walk; the challenge completes automatically inside the green zone.
 
 **Testing on an emulator:** set a location in *Extended Controls → Location* (or play a GPX route to see live updates). Move it inside the 150 m zone to see auto-completion. Use *Extended Controls → Virtual sensors* to rotate the device and test the compass. The emulator has no real step counter, so steps show as unavailable there; test the pedometer on a physical phone.
 

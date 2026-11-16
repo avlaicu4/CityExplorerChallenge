@@ -6,9 +6,9 @@ import com.example.cityexplorerchallenge.Challenge
 import com.example.cityexplorerchallenge.ChallengeStarter
 import com.example.cityexplorerchallenge.OverpassPlacesClient
 import com.example.cityexplorerchallenge.Place
-import com.example.cityexplorerchallenge.data.AppDatabase
 import com.example.cityexplorerchallenge.data.ChallengeRepository
-import com.example.cityexplorerchallenge.data.SavedPlaceEntity
+import com.example.cityexplorerchallenge.data.SavedPlace
+import com.example.cityexplorerchallenge.data.SavedPlaceRepository
 import com.example.cityexplorerchallenge.location.LocationFix
 import com.example.cityexplorerchallenge.places.PlaceValidator
 import org.json.JSONArray
@@ -20,13 +20,13 @@ import org.json.JSONObject
  */
 class ExplorerTools(
     context: Context,
-    private val userId: Long,
+    userId: String,
     /** Called when the agent started a challenge, so the UI can offer "Open map". */
     private val onChallengeStarted: (Challenge) -> Unit
 ) : AgentToolbox {
     private val starter = ChallengeStarter(context, userId)
     private val repository = ChallengeRepository(context, userId)
-    private val savedPlaceDao = AppDatabase.get(context).savedPlaceDao()
+    private val savedPlaces = SavedPlaceRepository(userId)
 
     /** Places returned by the last searches, so start_challenge can refer to them by id. */
     private val knownPlaces = mutableMapOf<String, Place>()
@@ -168,7 +168,7 @@ class ExplorerTools(
 
     private suspend fun listSavedPlaces(): String {
         val fix = location()
-        val places = savedPlaceDao.getAll(userId).map { entity ->
+        val places = savedPlaces.getAll().map { entity ->
             val place = entity.toPlace(fix.latitude, fix.longitude)
             knownPlaces[place.id] = place
             place.toJson().put("note", entity.note)
@@ -185,9 +185,8 @@ class ExplorerTools(
         PlaceValidator.validateLatitude(latitude.toString())?.let { throw IllegalArgumentException(it) }
         PlaceValidator.validateLongitude(longitude.toString())?.let { throw IllegalArgumentException(it) }
 
-        val id = savedPlaceDao.insert(
-            SavedPlaceEntity(
-                userId = userId,
+        val id = savedPlaces.add(
+            SavedPlace(
                 name = name,
                 category = category,
                 latitude = latitude,

@@ -2,32 +2,41 @@ package com.example.cityexplorerchallenge.data
 
 import android.content.Context
 import com.example.cityexplorerchallenge.Challenge
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Single entry point for everything related to the logged-in user's challenges.
- * Replaces the old SharedPreferences-based ChallengeStorage: challenges now live in Room
- * and belong to a user, small UI counters stay in per-user SharedPreferences.
+ * Everything related to the logged-in user's challenges, stored in Cloud Firestore under
+ * users/{uid}/challenges. Small UI counters stay in per-user SharedPreferences.
  */
-class ChallengeRepository(context: Context, private val userId: Long) {
-    private val db = AppDatabase.get(context)
-    private val challengeDao = db.challengeDao()
-    private val journalDao = db.journalDao()
+class ChallengeRepository(context: Context, private val uid: String) {
+    private val db = FirebaseFirestore.getInstance()
+    private val challenges = db.userDoc(uid).collection(Fs.CHALLENGES)
     private val prefs = context.applicationContext
-        .getSharedPreferences("CityExplorerPrefs_user_$userId", Context.MODE_PRIVATE)
+        .getSharedPreferences("CityExplorerPrefs_user_$uid", Context.MODE_PRIVATE)
 
     // ---- Active challenge -------------------------------------------------------------
 
-    suspend fun getActiveChallenge(): Challenge? = challengeDao.getActive(userId)?.toDomain()
+    suspend fun getActiveChallenge(): Challenge? =
+        challenges.whereEqualTo("status", Challenge.STATUS_ACTIVE).get().await().documents
+            .mapNotNull { doc -> doc.data?.let { ChallengeMapper.fromMap(doc.id, it) } }
+            .maxByOrNull { it.generatedAt }
 
-    /** Replaces any active challenge with [challenge] and remembers it as "recently suggested". */
+    /** Replaces any active challenge with [challenge] (one atomic batch) and remembers the place name. */
     suspend fun saveActiveChallenge(challenge: Challenge) {
-        challengeDao.deleteActive(userId)
-        challengeDao.upsert(ChallengeEntity.fromDomain(challenge.copy(status = Challenge.STATUS_ACTIVE), userId))
+        val oldActive = challenges.whereEqualTo("status", Challenge.STATUS_ACTIVE).get().await()
+        val batch = db.batch()
+        oldActive.documents.forEach { batch.delete(it.reference) }
+        batch.set(
+            challenges.document(challenge.id),
+            ChallengeMapper.toMap(challenge.copy(status = Challenge.STATUS_ACTIVE))
+        )
+        batch.commit().awaitWrite()
 
         val recentNames = readRecentNames()
             .filterNot { it.equals(challenge.targetPlaceName, ignoreCase = true) }
@@ -39,14 +48,12 @@ class ChallengeRepository(context: Context, private val userId: Long) {
     }
 
     /** Updates the active challenge in place (e.g. to store the pedometer baseline). */
-    suspend fun updateActiveChallenge(challenge: Challenge) {
-        challengeDao.upsert(ChallengeEntity.fromDomain(challenge, userId))
-    }
+    suspend fun updateActiveChallenge(challenge: Challenge) = write(challenge)
 
     suspend fun completeActiveChallenge(stepsNow: Long?): Challenge? {
         val active = getActiveChallenge() ?: return null
         val completed = active.completed(stepsNow = stepsNow)
-        challengeDao.upsert(ChallengeEntity.fromDomain(completed, userId))
+        write(completed)
         resetChallengeSkips()
         return completed
     }
@@ -55,37 +62,53 @@ class ChallengeRepository(context: Context, private val userId: Long) {
         val active = getActiveChallenge() ?: return null
         if (!active.isExpired(now)) return null
         val expired = active.expired(now)
-        challengeDao.upsert(ChallengeEntity.fromDomain(expired, userId))
+        write(expired)
         return expired
+    }
+
+    /** merge = true keeps fields we do not send (the journal). */
+    private suspend fun write(challenge: Challenge) {
+        challenges.document(challenge.id)
+            .set(ChallengeMapper.toMap(challenge), SetOptions.merge())
+            .awaitWrite()
     }
 
     // ---- History ----------------------------------------------------------------------
 
-    suspend fun getHistory(): List<Challenge> = challengeDao.getHistory(userId).map { it.toDomain() }
+    private val historyQuery = challenges.whereIn(
+        "status",
+        listOf(Challenge.STATUS_COMPLETED, Challenge.STATUS_EXPIRED)
+    )
 
-    fun observeHistory(): Flow<List<HistoryItem>> = challengeDao.observeHistory(userId)
+    suspend fun getHistoryItems(): List<HistoryItem> = ChallengeMapper.sortHistory(
+        historyQuery.get().await().documents.mapNotNull { doc ->
+            doc.data?.let { ChallengeMapper.historyItemFromMap(doc.id, it) }
+        }
+    )
 
-    /** Also deletes the journal entry (FK cascade). */
-    suspend fun deleteHistoryChallenge(challengeId: String) = challengeDao.delete(challengeId, userId)
+    suspend fun getHistory(): List<Challenge> = getHistoryItems().map { it.challenge }
 
-    // ---- Journal (CRUD) ---------------------------------------------------------------
+    /** Real-time history (snapshot listener). */
+    fun observeHistory(): Flow<List<HistoryItem>> =
+        historyQuery.observe(ChallengeMapper::historyItemFromMap).map { ChallengeMapper.sortHistory(it) }
 
-    suspend fun getJournal(challengeId: String): JournalEntryEntity? =
-        journalDao.getForChallenge(challengeId, userId)
-
-    suspend fun saveJournal(challengeId: String, rating: Int, note: String) {
-        val existing = journalDao.getForChallenge(challengeId, userId)
-        val entry = existing?.copy(
-            rating = rating,
-            note = note,
-            updatedAt = System.currentTimeMillis()
-        ) ?: JournalEntryEntity(challengeId = challengeId, userId = userId, rating = rating, note = note)
-        journalDao.upsert(entry)
+    suspend fun deleteHistoryChallenge(challengeId: String) {
+        // The journal lives inside the challenge document, so it disappears with it.
+        challenges.document(challengeId).delete().awaitWrite()
     }
 
-    suspend fun deleteJournal(challengeId: String) = journalDao.deleteForChallenge(challengeId, userId)
+    // ---- Journal (CRUD inside the challenge document) ---------------------------------
 
-    suspend fun averageRating(): Double? = journalDao.averageRating(userId)
+    suspend fun saveJournal(challengeId: String, rating: Int, note: String, existing: JournalEntry?) {
+        val now = System.currentTimeMillis()
+        val entry = existing?.copy(rating = rating, note = note, updatedAt = now)
+            ?: JournalEntry(rating = rating, note = note, createdAt = now, updatedAt = now)
+        challenges.document(challengeId).update(Fs.JOURNAL, entry.toMap()).awaitWrite()
+    }
+
+    suspend fun deleteJournal(challengeId: String) {
+        challenges.document(challengeId).update(Fs.JOURNAL, FieldValue.delete()).awaitWrite()
+    }
 
     // ---- Anti-repetition + skip counter ----------------------------------------------
 
@@ -110,38 +133,11 @@ class ChallengeRepository(context: Context, private val userId: Long) {
 
     // ---- Statistics -------------------------------------------------------------------
 
-    suspend fun stats(): ExplorerStats {
-        val completed = getHistory().filter { it.status == Challenge.STATUS_COMPLETED }
-        val dayFormat = SimpleDateFormat("yyyyMMdd", Locale.US)
-        val today = dayFormat.format(Date())
-        return ExplorerStats(
-            completedTotal = completed.size,
-            completedToday = completed.count { c ->
-                c.completedAt != null && dayFormat.format(Date(c.completedAt)) == today
-            },
-            exploredMeters = completed.sumOf { it.distanceMeters },
-            totalSteps = completed.sumOf { it.stepsTaken ?: 0 },
-            categoryCounts = completed.groupingBy { it.category }.eachCount(),
-            averageRating = averageRating(),
-            recentPlaces = completed.take(5).map { it.targetPlaceName }
-        )
-    }
+    suspend fun stats(): ExplorerStats = ExplorerStats.from(getHistoryItems())
 
     companion object {
         private const val KEY_RECENT_SUGGESTIONS = "RECENT_SUGGESTIONS"
         private const val KEY_CONSECUTIVE_SKIPS = "CONSECUTIVE_SKIPS"
         private const val MAX_RECENT_SUGGESTIONS = 6
     }
-}
-
-data class ExplorerStats(
-    val completedTotal: Int,
-    val completedToday: Int,
-    val exploredMeters: Int,
-    val totalSteps: Int,
-    val categoryCounts: Map<String, Int>,
-    val averageRating: Double?,
-    val recentPlaces: List<String>
-) {
-    val favoriteCategory: String? get() = categoryCounts.maxByOrNull { it.value }?.key
 }

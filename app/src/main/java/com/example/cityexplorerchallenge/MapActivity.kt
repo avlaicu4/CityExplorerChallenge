@@ -13,7 +13,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
 import com.example.cityexplorerchallenge.data.ChallengeRepository
@@ -28,7 +27,6 @@ import com.example.cityexplorerchallenge.sensors.CompassSensor
 import com.example.cityexplorerchallenge.sensors.StepCounter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -73,16 +71,16 @@ class MapActivity : AppCompatActivity() {
         stepCounter = StepCounter(this)
         bindViews()
 
-        lifecycleScope.launch {
+        launchUi {
             repository.expireActiveChallengeIfNeeded()?.let {
                 showExpiredDialogAndFinish(it)
-                return@launch
+                return@launchUi
             }
             val active = repository.getActiveChallenge()
             if (active == null) {
                 Toast.makeText(this@MapActivity, "No active challenge found.", Toast.LENGTH_SHORT).show()
                 finish()
-                return@launch
+                return@launchUi
             }
             challenge = active
             findViewById<TextView>(R.id.tvMapTarget).text = "Target: ${active.targetPlaceName}"
@@ -120,7 +118,7 @@ class MapActivity : AppCompatActivity() {
     private fun startLocationUpdates() {
         tvGpsStatus.text = "Searching GPS…"
         locationJob?.cancel()
-        locationJob = lifecycleScope.launch {
+        locationJob = launchUi {
             // Updates stop automatically when the screen is not visible (saves battery).
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 tracker.locationUpdates()
@@ -181,16 +179,16 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun checkCompletionManually() {
-        lifecycleScope.launch {
+        launchUi {
             repository.expireActiveChallengeIfNeeded()?.let {
                 showExpiredDialogAndFinish(it)
-                return@launch
+                return@launchUi
             }
-            val current = challenge ?: return@launch
+            val current = challenge ?: return@launchUi
             val fix = lastFix
             if (fix == null) {
                 toast("Still waiting for the first GPS fix…")
-                return@launch
+                return@launchUi
             }
             val distance = distanceBetweenMeters(fix.latitude, fix.longitude, current.targetLatitude, current.targetLongitude)
             when (CompletionRules.evaluate(distance, fix)) {
@@ -213,9 +211,14 @@ class MapActivity : AppCompatActivity() {
     private fun completeChallenge() {
         if (isCompleting) return
         isCompleting = true
-        lifecycleScope.launch {
+        launchUi {
             val stepsNow = stepCounter.readOnce()
-            val completed = repository.completeActiveChallenge(stepsNow) ?: challenge ?: return@launch
+            val completed = try {
+                repository.completeActiveChallenge(stepsNow) ?: challenge ?: return@launchUi
+            } catch (e: Exception) {
+                isCompleting = false // allow a retry on the next GPS fix
+                throw e
+            }
             locationJob?.cancel() // stop GPS once the goal is reached
             showCompletionDialog(completed)
         }
@@ -324,7 +327,7 @@ class MapActivity : AppCompatActivity() {
             tvCompassHeading.text = "No compass\nsensor"
             return
         }
-        lifecycleScope.launch {
+        launchUi {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 compass.readings().collect { reading -> renderCompass(reading) }
             }
@@ -369,7 +372,7 @@ class MapActivity : AppCompatActivity() {
             }
         }
         stepsTracking = true
-        lifecycleScope.launch {
+        launchUi {
             var baseline = active.stepsAtStart
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 stepCounter.totalSteps().collect { total ->

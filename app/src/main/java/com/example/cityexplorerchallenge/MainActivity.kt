@@ -9,11 +9,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
 import com.example.cityexplorerchallenge.agent.AgentActivity
 import com.example.cityexplorerchallenge.auth.AuthRepository
 import com.example.cityexplorerchallenge.auth.LoginActivity
-import com.example.cityexplorerchallenge.auth.SessionManager
+import com.example.cityexplorerchallenge.auth.Session
 import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
 import com.example.cityexplorerchallenge.data.ChallengeRepository
 import com.example.cityexplorerchallenge.location.LocationAccess
@@ -21,10 +20,10 @@ import com.example.cityexplorerchallenge.location.LocationFix
 import com.example.cityexplorerchallenge.location.LocationTracker
 import com.example.cityexplorerchallenge.location.PermissionGate
 import com.example.cityexplorerchallenge.places.SavedPlacesActivity
-import kotlinx.coroutines.launch
+import com.google.android.material.textfield.TextInputEditText
 
 class MainActivity : AppCompatActivity() {
-    private var userId: Long = SessionManager.NO_USER
+    private var userId: String = ""
     private lateinit var repository: ChallengeRepository
     private lateinit var starter: ChallengeStarter
     private lateinit var permissionGate: PermissionGate
@@ -50,10 +49,10 @@ class MainActivity : AppCompatActivity() {
         permissionGate = PermissionGate(this, LocationTracker(this))
         bindViews()
         bindActions()
-        findViewById<TextView>(R.id.tvGreeting).text = "Hi, ${SessionManager(this).currentUsername}!"
+        findViewById<TextView>(R.id.tvGreeting).text = "Hi, ${Session.username}!"
 
         // Expiration is handled in onResume; here we only greet brand-new users with a first challenge.
-        lifecycleScope.launch {
+        launchUi {
             if (savedInstanceState == null &&
                 repository.getActiveChallenge() == null &&
                 repository.getHistory().isEmpty()
@@ -66,7 +65,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!::repository.isInitialized) return
-        lifecycleScope.launch {
+        launchUi {
             val expired = repository.expireActiveChallengeIfNeeded()
             refreshScreen()
             expired?.let { showExpiredChallengeDialog(it) }
@@ -85,7 +84,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindActions() {
         findViewById<Button>(R.id.btnOpenMap).setOnClickListener {
-            lifecycleScope.launch {
+            launchUi {
                 if (repository.getActiveChallenge() == null) {
                     toast("Generate a challenge first.")
                 } else {
@@ -116,7 +115,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleNewChallengeRequest() {
         if (isGenerating) return
-        lifecycleScope.launch {
+        launchUi {
             val skipCount = if (repository.getActiveChallenge() != null) repository.recordChallengeSkipped() else 0
             if (skipCount >= SKIPS_BEFORE_CATEGORY_PROMPT) {
                 repository.resetChallengeSkips()
@@ -150,15 +149,18 @@ class MainActivity : AppCompatActivity() {
         tvChallengeDescription.text = "Reading your GPS position and OpenStreetMap data."
         tvChallengeStatus.text = "Status: Loading"
 
-        lifecycleScope.launch {
-            val fix = if (useDemo) LocationFix.demo() else starter.currentLocation()
-            val result = starter.generate(preferredCategory, fix)
-            isGenerating = false
+        launchUi {
+            val result = try {
+                val fix = if (useDemo) LocationFix.demo() else starter.currentLocation()
+                starter.generate(preferredCategory, fix)
+            } finally {
+                isGenerating = false // also on errors, so the button keeps working
+            }
 
             if (result.challenge == null) {
                 toast(result.errorMessage ?: "No places found nearby.")
                 refreshScreen()
-                return@launch
+                return@launchUi
             }
             if (preferredCategory != null) repository.resetChallengeSkips()
             refreshScreen()
@@ -203,9 +205,8 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- Account
 
     private fun showAccountDialog() {
-        val session = SessionManager(this)
         AlertDialog.Builder(this)
-            .setTitle("Account: ${session.currentUsername}")
+            .setTitle("Account: ${Session.username}")
             .setItems(arrayOf("Log out", "Delete account")) { _, which ->
                 when (which) {
                     0 -> logout()
@@ -216,14 +217,21 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Firebase only deletes accounts after a recent login, so the password is asked again. */
     private fun confirmDeleteAccount() {
+        val view = layoutInflater.inflate(R.layout.dialog_password, null)
+        val passwordInput = view.findViewById<TextInputEditText>(R.id.etConfirmPassword)
         AlertDialog.Builder(this)
             .setTitle("Delete account?")
-            .setMessage("All your challenges, saved places and journal entries will be permanently deleted.")
+            .setMessage("All your challenges, saved places and journal entries will be permanently deleted. Enter your password to confirm.")
+            .setView(view)
             .setPositiveButton("Delete") { _, _ ->
-                lifecycleScope.launch {
-                    AuthRepository(this@MainActivity).deleteAccount(userId)
-                    logout()
+                val password = passwordInput.text?.toString().orEmpty()
+                launchUi {
+                    toast("Deleting account…")
+                    AuthRepository().deleteAccount(password)
+                        .onSuccess { goToLogin() }
+                        .onFailure { toast("Account not deleted: ${it.message}") }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -231,7 +239,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun logout() {
-        SessionManager(this).logout()
+        AuthRepository().logout()
+        goToLogin()
+    }
+
+    private fun goToLogin() {
         startActivity(
             Intent(this, LoginActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

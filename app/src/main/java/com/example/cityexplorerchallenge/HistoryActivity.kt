@@ -14,7 +14,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,7 +23,6 @@ import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
 import com.example.cityexplorerchallenge.data.ChallengeRepository
 import com.example.cityexplorerchallenge.data.HistoryItem
 import com.google.android.material.textfield.TextInputEditText
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,7 +30,7 @@ import java.util.Locale
 /**
  * History + journal (CRUD):
  *  C/U - "Add journal" / "Edit journal" opens a dialog with rating + impressions;
- *  R   - the list observes Room through a Flow, so it refreshes by itself after every change;
+ *  R   - the list listens to Firestore in real time (snapshot listener), so it refreshes by itself;
  *  D   - "Remove note" deletes the journal entry, "Delete" removes the whole history entry.
  */
 class HistoryActivity : AppCompatActivity() {
@@ -55,7 +53,7 @@ class HistoryActivity : AppCompatActivity() {
         recyclerView.adapter = adapter
         val emptyView = findViewById<TextView>(R.id.tvHistoryEmpty)
 
-        lifecycleScope.launch {
+        launchUi {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 repository.observeHistory().collect { items ->
                     adapter.submitList(items)
@@ -80,8 +78,8 @@ class HistoryActivity : AppCompatActivity() {
             .setPositiveButton("Save") { _, _ ->
                 val rating = ratingBar.rating.toInt().coerceIn(1, 5)
                 val note = noteInput.text?.toString()?.trim().orEmpty()
-                lifecycleScope.launch {
-                    repository.saveJournal(item.challenge.id, rating, note)
+                launchUi {
+                    repository.saveJournal(item.challenge.id, rating, note, item.journal)
                     toast(if (item.journal == null) "Journal entry added." else "Journal entry updated.")
                 }
             }
@@ -94,7 +92,7 @@ class HistoryActivity : AppCompatActivity() {
             .setTitle("Remove journal note?")
             .setMessage("The rating and impressions for ${item.challenge.targetPlaceName} will be deleted.")
             .setPositiveButton("Remove") { _, _ ->
-                lifecycleScope.launch { repository.deleteJournal(item.challenge.id) }
+                launchUi { repository.deleteJournal(item.challenge.id) }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -105,7 +103,7 @@ class HistoryActivity : AppCompatActivity() {
             .setTitle("Delete this challenge?")
             .setMessage("It will disappear from history and statistics, together with its journal note.")
             .setPositiveButton("Delete") { _, _ ->
-                lifecycleScope.launch { repository.deleteHistoryChallenge(item.challenge.id) }
+                launchUi { repository.deleteHistoryChallenge(item.challenge.id) }
             }
             .setNegativeButton("Cancel", null)
             .show()

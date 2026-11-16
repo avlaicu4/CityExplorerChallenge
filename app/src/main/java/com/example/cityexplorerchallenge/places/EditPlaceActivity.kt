@@ -11,25 +11,24 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
 import com.example.cityexplorerchallenge.Categories
 import com.example.cityexplorerchallenge.R
+import com.example.cityexplorerchallenge.launchUi
 import com.example.cityexplorerchallenge.applySystemBarInsets
 import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
-import com.example.cityexplorerchallenge.data.AppDatabase
-import com.example.cityexplorerchallenge.data.SavedPlaceEntity
+import com.example.cityexplorerchallenge.data.SavedPlace
+import com.example.cityexplorerchallenge.data.SavedPlaceRepository
 import com.example.cityexplorerchallenge.location.LocationAccess
 import com.example.cityexplorerchallenge.location.LocationTracker
 import com.example.cityexplorerchallenge.location.PermissionGate
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** Create (no id in the intent) or Update/Delete (with id) a saved place. */
 class EditPlaceActivity : AppCompatActivity() {
-    private var userId: Long = -1
-    private var existing: SavedPlaceEntity? = null
+    private var userId: String = ""
+    private var existing: SavedPlace? = null
     private lateinit var tracker: LocationTracker
     private lateinit var permissionGate: PermissionGate
 
@@ -38,7 +37,7 @@ class EditPlaceActivity : AppCompatActivity() {
     private lateinit var tilLongitude: TextInputLayout
     private lateinit var spinnerCategory: Spinner
 
-    private val dao by lazy { AppDatabase.get(this).savedPlaceDao() }
+    private val repository by lazy { SavedPlaceRepository(userId) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,15 +61,15 @@ class EditPlaceActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnSavePlace).setOnClickListener { save() }
         findViewById<Button>(R.id.btnDeletePlace).setOnClickListener { confirmDelete() }
 
-        val placeId = intent.getLongExtra(EXTRA_PLACE_ID, NO_ID)
-        if (placeId != NO_ID) {
+        val placeId = intent.getStringExtra(EXTRA_PLACE_ID)
+        if (placeId != null) {
             // After rotation the fields are restored by Android; only re-load the entity.
-            lifecycleScope.launch { loadPlace(placeId, fillFields = savedInstanceState == null) }
+            launchUi { loadPlace(placeId, fillFields = savedInstanceState == null) }
         }
     }
 
-    private suspend fun loadPlace(placeId: Long, fillFields: Boolean) {
-        val place = dao.getById(placeId, userId)
+    private suspend fun loadPlace(placeId: String, fillFields: Boolean) {
+        val place = repository.getById(placeId)
         if (place == null) {
             Toast.makeText(this, "Place not found.", Toast.LENGTH_SHORT).show()
             finish()
@@ -96,13 +95,13 @@ class EditPlaceActivity : AppCompatActivity() {
             val button = findViewById<Button>(R.id.btnUseMyLocation)
             button.isEnabled = false
             button.text = "Reading GPS…"
-            lifecycleScope.launch {
+            launchUi {
                 val fix = tracker.getBestLocation()
                 button.isEnabled = true
                 button.text = "Use my current GPS location"
                 if (fix == null) {
                     Toast.makeText(this@EditPlaceActivity, "No GPS fix yet, try again outside.", Toast.LENGTH_LONG).show()
-                    return@launch
+                    return@launchUi
                 }
                 setText(R.id.etLatitude, "%.6f".format(Locale.US, fix.latitude))
                 setText(R.id.etLongitude, "%.6f".format(Locale.US, fix.longitude))
@@ -130,12 +129,11 @@ class EditPlaceActivity : AppCompatActivity() {
         val longitude = PlaceValidator.parseCoordinate(lonText)!!
         val category = spinnerCategory.selectedItem as String
 
-        lifecycleScope.launch {
+        launchUi {
             val current = existing
             if (current == null) {
-                dao.insert(
-                    SavedPlaceEntity(
-                        userId = userId,
+                repository.add(
+                    SavedPlace(
                         name = name,
                         category = category,
                         latitude = latitude,
@@ -145,14 +143,13 @@ class EditPlaceActivity : AppCompatActivity() {
                 )
                 Toast.makeText(this@EditPlaceActivity, "Place saved.", Toast.LENGTH_SHORT).show()
             } else {
-                dao.update(
+                repository.update(
                     current.copy(
                         name = name,
                         category = category,
                         latitude = latitude,
                         longitude = longitude,
-                        note = note,
-                        updatedAt = System.currentTimeMillis()
+                        note = note
                     )
                 )
                 Toast.makeText(this@EditPlaceActivity, "Place updated.", Toast.LENGTH_SHORT).show()
@@ -166,8 +163,8 @@ class EditPlaceActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Delete \"${place.name}\"?")
             .setPositiveButton("Delete") { _, _ ->
-                lifecycleScope.launch {
-                    dao.delete(place.id, userId)
+                launchUi {
+                    repository.delete(place.id)
                     finish()
                 }
             }
@@ -180,9 +177,8 @@ class EditPlaceActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_PLACE_ID = "PLACE_ID"
-        private const val NO_ID = -1L
 
-        fun intent(context: Context, placeId: Long?): Intent =
+        fun intent(context: Context, placeId: String?): Intent =
             Intent(context, EditPlaceActivity::class.java).apply {
                 if (placeId != null) putExtra(EXTRA_PLACE_ID, placeId)
             }

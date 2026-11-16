@@ -3,10 +3,8 @@ package com.example.cityexplorerchallenge
 import android.os.Bundle
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
 import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
 import com.example.cityexplorerchallenge.data.ChallengeRepository
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 class StatisticsActivity : AppCompatActivity() {
@@ -16,7 +14,7 @@ class StatisticsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_statistics)
         applySystemBarInsets()
 
-        lifecycleScope.launch {
+        launchUi {
             val stats = ChallengeRepository(this@StatisticsActivity, userId).stats()
             val categoriesText = if (stats.categoryCounts.isEmpty()) {
                 "- No categories completed yet"

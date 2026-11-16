@@ -1,8 +1,8 @@
 package com.example.cityexplorerchallenge
 
 import android.content.Context
-import com.example.cityexplorerchallenge.data.AppDatabase
 import com.example.cityexplorerchallenge.data.ChallengeRepository
+import com.example.cityexplorerchallenge.data.SavedPlaceRepository
 import com.example.cityexplorerchallenge.location.DemoLocation
 import com.example.cityexplorerchallenge.location.LocationFix
 import com.example.cityexplorerchallenge.location.LocationTracker
@@ -14,9 +14,9 @@ import kotlinx.coroutines.withContext
  * Creates and starts challenges. Shared by the Home screen (scoring algorithm),
  * the "My places" screen (start from a saved place) and the AI guide.
  */
-class ChallengeStarter(context: Context, private val userId: Long) {
+class ChallengeStarter(context: Context, userId: String) {
     private val repository = ChallengeRepository(context, userId)
-    private val savedPlaceDao = AppDatabase.get(context).savedPlaceDao()
+    private val savedPlaces = SavedPlaceRepository(userId)
     private val tracker = LocationTracker(context)
     private val stepCounter = StepCounter(context)
     private val placesClient = OverpassPlacesClient()
@@ -37,7 +37,7 @@ class ChallengeStarter(context: Context, private val userId: Long) {
         val online = withContext(Dispatchers.IO) {
             runCatching { placesClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }
         }.getOrNull()
-        val saved = savedPlaceDao.getAll(userId)
+        val saved = runCatching { savedPlaces.getAll() }.getOrDefault(emptyList())
             .map { it.toPlace(fix.latitude, fix.longitude) }
             .filter { it.distanceMeters <= radiusMeters }
 

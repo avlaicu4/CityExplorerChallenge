@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.cityexplorerchallenge.MainActivity
@@ -16,7 +17,7 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.launch
 
 class RegisterActivity : AppCompatActivity() {
-    private lateinit var authRepository: AuthRepository
+    private val authRepository by lazy { AuthRepository() }
 
     private lateinit var tilUsername: TextInputLayout
     private lateinit var tilEmail: TextInputLayout
@@ -27,7 +28,6 @@ class RegisterActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_register)
         applySystemBarInsets()
-        authRepository = AuthRepository(this)
 
         tilUsername = findViewById(R.id.tilUsername)
         tilEmail = findViewById(R.id.tilEmail)
@@ -56,8 +56,7 @@ class RegisterActivity : AppCompatActivity() {
             val result = authRepository.register(username, email, password)
             setLoading(false)
             result
-                .onSuccess { user ->
-                    SessionManager(this@RegisterActivity).login(user)
+                .onSuccess {
                     startActivity(
                         Intent(this@RegisterActivity, MainActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -66,10 +65,11 @@ class RegisterActivity : AppCompatActivity() {
                 }
                 .onFailure { error ->
                     val message = error.message.orEmpty()
-                    if (message.contains("email", ignoreCase = true)) {
-                        tilEmail.error = message
-                    } else {
-                        tilUsername.error = message
+                    when {
+                        message.contains("email", ignoreCase = true) -> tilEmail.error = message
+                        message.contains("username", ignoreCase = true) -> tilUsername.error = message
+                        message.contains("password", ignoreCase = true) -> tilPassword.error = message
+                        else -> Toast.makeText(this@RegisterActivity, message, Toast.LENGTH_LONG).show()
                     }
                 }
         }

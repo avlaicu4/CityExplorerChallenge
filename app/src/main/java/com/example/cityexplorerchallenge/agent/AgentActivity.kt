@@ -20,7 +20,7 @@ import com.example.cityexplorerchallenge.BuildConfig
 import com.example.cityexplorerchallenge.MapActivity
 import com.example.cityexplorerchallenge.R
 import com.example.cityexplorerchallenge.applySystemBarInsets
-import com.example.cityexplorerchallenge.auth.SessionManager
+import com.example.cityexplorerchallenge.auth.Session
 import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
 import com.example.cityexplorerchallenge.location.LocationTracker
 import com.example.cityexplorerchallenge.location.PermissionGate
@@ -91,7 +91,7 @@ class AgentActivity : AppCompatActivity() {
     }
 
     private fun greet() {
-        val name = SessionManager(this).currentUsername
+        val name = Session.username
         addMessage(
             ChatMessage(
                 ChatMessage.Role.ASSISTANT,

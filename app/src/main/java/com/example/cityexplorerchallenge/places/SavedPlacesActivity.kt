@@ -11,7 +11,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -21,28 +20,29 @@ import com.example.cityexplorerchallenge.Challenge
 import com.example.cityexplorerchallenge.ChallengeStarter
 import com.example.cityexplorerchallenge.MapActivity
 import com.example.cityexplorerchallenge.R
+import com.example.cityexplorerchallenge.launchUi
 import com.example.cityexplorerchallenge.applySystemBarInsets
 import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
-import com.example.cityexplorerchallenge.data.AppDatabase
 import com.example.cityexplorerchallenge.data.ChallengeRepository
-import com.example.cityexplorerchallenge.data.SavedPlaceEntity
+import com.example.cityexplorerchallenge.data.SavedPlace
+import com.example.cityexplorerchallenge.data.SavedPlaceRepository
 import com.example.cityexplorerchallenge.distanceBetweenMeters
 import com.example.cityexplorerchallenge.formatDistance
 import com.example.cityexplorerchallenge.location.LocationFix
 import com.example.cityexplorerchallenge.location.LocationTracker
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
-import kotlinx.coroutines.launch
 
 /**
  * CRUD for the user's own places.
  *  Create -> "+ Add place" (EditPlaceActivity)
- *  Read   -> this list, observed live from Room
+ *  Read   -> this list, observed live from Cloud Firestore (snapshot listener)
  *  Update -> "Edit" (EditPlaceActivity with the place id)
  *  Delete -> "Delete" with confirmation
  * Bonus: "Start challenge" turns a saved place into the active challenge.
  */
 class SavedPlacesActivity : AppCompatActivity() {
-    private var userId: Long = -1
+    private var userId: String = ""
+    private lateinit var placesRepository: SavedPlaceRepository
     private lateinit var starter: ChallengeStarter
     private lateinit var adapter: SavedPlaceAdapter
 
@@ -52,6 +52,7 @@ class SavedPlacesActivity : AppCompatActivity() {
         setContentView(R.layout.activity_saved_places)
         applySystemBarInsets()
         starter = ChallengeStarter(this, userId)
+        placesRepository = SavedPlaceRepository(userId)
 
         adapter = SavedPlaceAdapter(
             onStart = this::confirmStartChallenge,
@@ -67,14 +68,13 @@ class SavedPlacesActivity : AppCompatActivity() {
         }
 
         val emptyView = findViewById<TextView>(R.id.tvPlacesEmpty)
-        val dao = AppDatabase.get(this).savedPlaceDao()
-        lifecycleScope.launch {
+        launchUi {
             // Distances appear once a location is available (no permission prompt on this screen).
             adapter.userLocation = LocationTracker(this@SavedPlacesActivity).getBestLocation()
         }
-        lifecycleScope.launch {
+        launchUi {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                dao.observeAll(userId).collect { places ->
+                placesRepository.observeAll().collect { places ->
                     adapter.submitList(places)
                     emptyView.visibility = if (places.isEmpty()) View.VISIBLE else View.GONE
                 }
@@ -82,13 +82,13 @@ class SavedPlacesActivity : AppCompatActivity() {
         }
     }
 
-    private fun confirmDelete(place: SavedPlaceEntity) {
+    private fun confirmDelete(place: SavedPlace) {
         AlertDialog.Builder(this)
             .setTitle("Delete \"${place.name}\"?")
             .setMessage("This place will be removed from your list.")
             .setPositiveButton("Delete") { _, _ ->
-                lifecycleScope.launch {
-                    AppDatabase.get(this@SavedPlacesActivity).savedPlaceDao().delete(place.id, userId)
+                launchUi {
+                    placesRepository.delete(place.id)
                     Toast.makeText(this@SavedPlacesActivity, "Place deleted.", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -96,8 +96,8 @@ class SavedPlacesActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun confirmStartChallenge(place: SavedPlaceEntity) {
-        lifecycleScope.launch {
+    private fun confirmStartChallenge(place: SavedPlace) {
+        launchUi {
             val active = ChallengeRepository(this@SavedPlacesActivity, userId).getActiveChallenge()
             if (active == null) {
                 startChallenge(place)
@@ -105,14 +105,14 @@ class SavedPlacesActivity : AppCompatActivity() {
                 AlertDialog.Builder(this@SavedPlacesActivity)
                     .setTitle("Replace current challenge?")
                     .setMessage("\"${active.targetPlaceName}\" is still active. Start \"${place.name}\" instead?")
-                    .setPositiveButton("Start") { _, _ -> lifecycleScope.launch { startChallenge(place) } }
+                    .setPositiveButton("Start") { _, _ -> launchUi { startChallenge(place) } }
                     .setNegativeButton("Cancel", null)
                     .show()
             }
         }
     }
 
-    private suspend fun startChallenge(place: SavedPlaceEntity) {
+    private suspend fun startChallenge(place: SavedPlace) {
         val fix: LocationFix = starter.currentLocation()
         starter.startForPlace(
             place = place.toPlace(fix.latitude, fix.longitude),
@@ -128,10 +128,10 @@ class SavedPlacesActivity : AppCompatActivity() {
 }
 
 private class SavedPlaceAdapter(
-    private val onStart: (SavedPlaceEntity) -> Unit,
-    private val onEdit: (SavedPlaceEntity) -> Unit,
-    private val onDelete: (SavedPlaceEntity) -> Unit
-) : ListAdapter<SavedPlaceEntity, SavedPlaceAdapter.ViewHolder>(DIFF) {
+    private val onStart: (SavedPlace) -> Unit,
+    private val onEdit: (SavedPlace) -> Unit,
+    private val onDelete: (SavedPlace) -> Unit
+) : ListAdapter<SavedPlace, SavedPlaceAdapter.ViewHolder>(DIFF) {
 
     var userLocation: LocationFix? = null
         set(value) {
@@ -165,9 +165,9 @@ private class SavedPlaceAdapter(
     }
 
     companion object {
-        private val DIFF = object : DiffUtil.ItemCallback<SavedPlaceEntity>() {
-            override fun areItemsTheSame(oldItem: SavedPlaceEntity, newItem: SavedPlaceEntity) = oldItem.id == newItem.id
-            override fun areContentsTheSame(oldItem: SavedPlaceEntity, newItem: SavedPlaceEntity) = oldItem == newItem
+        private val DIFF = object : DiffUtil.ItemCallback<SavedPlace>() {
+            override fun areItemsTheSame(oldItem: SavedPlace, newItem: SavedPlace) = oldItem.id == newItem.id
+            override fun areContentsTheSame(oldItem: SavedPlace, newItem: SavedPlace) = oldItem == newItem
         }
     }
 }

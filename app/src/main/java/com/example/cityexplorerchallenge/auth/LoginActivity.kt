@@ -7,6 +7,8 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.cityexplorerchallenge.MainActivity
@@ -17,19 +19,20 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.launch
 
 class LoginActivity : AppCompatActivity() {
-    private lateinit var authRepository: AuthRepository
-    private lateinit var session: SessionManager
+    private val authRepository by lazy { AuthRepository() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        session = SessionManager(this)
-        if (session.isLoggedIn) {
+        if (!Session.isFirebaseConfigured(this)) {
+            showFirebaseSetupHelp()
+            return
+        }
+        if (Session.isLoggedIn) {
             openHome()
             return
         }
         setContentView(R.layout.activity_login)
         applySystemBarInsets()
-        authRepository = AuthRepository(this)
 
         val etPassword = findViewById<TextInputEditText>(R.id.etPassword)
         findViewById<Button>(R.id.btnLogin).setOnClickListener { attemptLogin() }
@@ -44,6 +47,25 @@ class LoginActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvGoToRegister).setOnClickListener {
             startActivity(Intent(this, RegisterActivity::class.java))
         }
+        findViewById<TextView>(R.id.tvForgotPassword).setOnClickListener { sendPasswordReset() }
+    }
+
+    /** Firebase emails a reset link to the address typed in the email field. */
+    private fun sendPasswordReset() {
+        val tilLogin = findViewById<TextInputLayout>(R.id.tilLogin)
+        val email = findViewById<TextInputEditText>(R.id.etLogin).text?.toString().orEmpty()
+        lifecycleScope.launch {
+            authRepository.sendPasswordReset(email)
+                .onSuccess {
+                    tilLogin.error = null
+                    Toast.makeText(
+                        this@LoginActivity,
+                        "If an account exists for $email, a reset link was sent.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                .onFailure { tilLogin.error = it.message }
+        }
     }
 
     private fun attemptLogin() {
@@ -57,12 +79,26 @@ class LoginActivity : AppCompatActivity() {
             val result = authRepository.login(login, password)
             setLoading(false)
             result
-                .onSuccess { user ->
-                    session.login(user)
-                    openHome()
-                }
+                .onSuccess { openHome() }
                 .onFailure { tilPassword.error = it.message }
         }
+    }
+
+    /** Shown instead of crashing when app/google-services.json has not been added yet. */
+    private fun showFirebaseSetupHelp() {
+        AlertDialog.Builder(this)
+            .setTitle("Firebase is not set up yet")
+            .setMessage(
+                "Login and the database use Firebase.\n\n" +
+                    "1. Create a project on console.firebase.google.com\n" +
+                    "2. Add an Android app with package com.example.cityexplorerchallenge\n" +
+                    "3. Put google-services.json in the app/ folder\n" +
+                    "4. Enable Authentication > Email/Password and create the Firestore database\n" +
+                    "5. Sync Gradle and run the app again"
+            )
+            .setCancelable(false)
+            .setPositiveButton("OK") { _, _ -> finish() }
+            .show()
     }
 
     private fun setLoading(loading: Boolean) {

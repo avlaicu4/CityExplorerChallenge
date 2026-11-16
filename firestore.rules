@@ -1,0 +1,63 @@
+rules_version = '2';
+
+// Cloud Firestore security rules for City Explorer Challenge.
+// Paste this into Firebase console -> Firestore Database -> Rules -> Publish.
+//
+// Every user can read and write ONLY the documents under users/{his own uid}.
+// Writes are also validated, so a modified app cannot store invalid data.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function validPlace(d) {
+      return d.name is string && d.name.size() >= 2 && d.name.size() <= 60
+        && d.category is string
+        && d.latitude is number && d.latitude >= -90 && d.latitude <= 90
+        && d.longitude is number && d.longitude >= -180 && d.longitude <= 180
+        && d.note is string && d.note.size() <= 300;
+    }
+
+    function validJournal(d) {
+      return !('journal' in d)
+        || (d.journal.rating is int && d.journal.rating >= 1 && d.journal.rating <= 5
+            && d.journal.note is string && d.journal.note.size() <= 500);
+    }
+
+    function validChallenge(d) {
+      return d.status in ['Active', 'Completed', 'Expired']
+        && d.targetLatitude is number && d.targetLongitude is number
+        && validJournal(d);
+    }
+
+    // Profile: users/{uid}
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && request.resource.data.username is string;
+
+      match /challenges/{challengeId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validChallenge(request.resource.data);
+      }
+
+      match /savedPlaces/{placeId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validPlace(request.resource.data);
+      }
+    }
+
+    // usernames/{lowercaseName} -> { uid }: makes usernames unique.
+    match /usernames/{name} {
+      allow get: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow update, list: if false;
+    }
+  }
+}

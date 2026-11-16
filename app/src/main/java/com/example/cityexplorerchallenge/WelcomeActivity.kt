@@ -5,7 +5,7 @@ import android.os.Bundle
 import android.widget.Button
 import androidx.appcompat.app.AppCompatActivity
 import com.example.cityexplorerchallenge.auth.LoginActivity
-import com.example.cityexplorerchallenge.auth.SessionManager
+import com.example.cityexplorerchallenge.auth.Session
 
 class WelcomeActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -15,7 +15,7 @@ class WelcomeActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnStartExploring).setOnClickListener {
             // Logged-in users go straight home; everyone else goes through Login.
-            val next = if (SessionManager(this).isLoggedIn) MainActivity::class.java else LoginActivity::class.java
+            val next = if (Session.isLoggedIn) MainActivity::class.java else LoginActivity::class.java
             startActivity(Intent(this, next))
             finish()
         }

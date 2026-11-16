@@ -2,7 +2,15 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.ksp)
+}
+
+// Firebase reads app/google-services.json (downloaded from the Firebase console).
+// The plugin is applied only when the file exists, so the project still syncs and runs before
+// Firebase is set up; in that case the app explains what is missing on the login screen.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn("app/google-services.json is missing: Firebase login and database are disabled until you add it.")
 }
 
 // Secrets live in local.properties (ignored by git), never in source code.
@@ -23,8 +31,8 @@ android {
         applicationId = "com.example.cityexplorerchallenge"
         minSdk = 34
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -75,10 +83,11 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.okhttp)
 
-    // Room (local SQLite database: users, challenges, saved places, journal)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
+    // Firebase: Authentication (accounts) + Cloud Firestore (cloud database, offline cache)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.kotlinx.coroutines.play.services) // Task.await()
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
