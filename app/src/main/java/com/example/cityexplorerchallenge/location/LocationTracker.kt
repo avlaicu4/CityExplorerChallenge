@@ -67,17 +67,28 @@ class LocationTracker(context: Context) {
         awaitClose { client.removeLocationUpdates(callback) }
     }
 
-    /** Best single reading: fresh fix (max 12 s) -> cached fix younger than 2 min -> null. */
+    /**
+     * Best single reading, as fast as possible:
+     *  1. a cached fix younger than 1 minute and precise enough -> returned immediately;
+     *  2. otherwise a fresh fix (max 8 s);
+     *  3. otherwise a cached fix younger than 5 minutes; else null (caller decides on demo mode).
+     */
     @SuppressLint("MissingPermission")
     suspend fun getBestLocation(): LocationFix? {
         if (!hasPermission()) return null
+
+        val cached = runCatching { client.lastLocation.awaitOrNull() }.getOrNull()
+        val cachedAge = cached?.let { System.currentTimeMillis() - it.time } ?: Long.MAX_VALUE
+        if (cached != null && cachedAge <= RECENT_FIX_MILLIS && cached.accuracy <= GOOD_ACCURACY_METERS) {
+            return cached.toFix()
+        }
 
         val tokenSource = CancellationTokenSource()
         val fresh = try {
             withTimeoutOrNull(FRESH_FIX_TIMEOUT_MILLIS) {
                 val request = CurrentLocationRequest.Builder()
                     .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-                    .setMaxUpdateAgeMillis(MAX_CACHED_AGE_MILLIS)
+                    .setMaxUpdateAgeMillis(RECENT_FIX_MILLIS)
                     .setDurationMillis(FRESH_FIX_TIMEOUT_MILLIS)
                     .build()
                 client.getCurrentLocation(request, tokenSource.token).awaitOrNull()
@@ -89,10 +100,7 @@ class LocationTracker(context: Context) {
         }
         if (fresh != null) return fresh.toFix()
 
-        val cached = runCatching { client.lastLocation.awaitOrNull() }.getOrNull()
-        return cached
-            ?.takeIf { System.currentTimeMillis() - it.time <= MAX_CACHED_AGE_MILLIS * 2 }
-            ?.toFix()
+        return cached?.takeIf { cachedAge <= OLD_FIX_MILLIS }?.toFix()
     }
 
     private fun Location.toFix() = LocationFix(
@@ -105,8 +113,10 @@ class LocationTracker(context: Context) {
 
     companion object {
         const val UPDATE_INTERVAL_MILLIS = 3_000L
-        private const val FRESH_FIX_TIMEOUT_MILLIS = 12_000L
-        private const val MAX_CACHED_AGE_MILLIS = 60_000L
+        private const val FRESH_FIX_TIMEOUT_MILLIS = 8_000L
+        private const val RECENT_FIX_MILLIS = 60_000L
+        private const val OLD_FIX_MILLIS = 5 * 60_000L
+        private const val GOOD_ACCURACY_METERS = 100f
     }
 }
 

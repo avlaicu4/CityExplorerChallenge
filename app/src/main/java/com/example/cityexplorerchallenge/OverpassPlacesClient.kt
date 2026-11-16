@@ -9,9 +9,9 @@ import java.util.concurrent.TimeUnit
 
 class OverpassPlacesClient {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .build()
 
     /**
@@ -51,7 +51,7 @@ class OverpassPlacesClient {
 
     private fun fetchFrom(endpoint: String, latitude: Double, longitude: Double, r: Int): List<Place> {
         val query = """
-            [out:json][timeout:25];
+            [out:json][timeout:15];
             (
               node(around:$r,$latitude,$longitude)["name"]["amenity"];
               node(around:$r,$latitude,$longitude)["name"]["tourism"];
