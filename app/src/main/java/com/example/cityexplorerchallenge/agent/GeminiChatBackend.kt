@@ -9,6 +9,7 @@ import com.google.firebase.ai.type.FunctionDeclaration
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.RequestOptions
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
@@ -21,18 +22,29 @@ import kotlinx.serialization.json.JsonPrimitive
  * and are protected by Firebase App Check.
  */
 class GeminiChatBackend(
-    modelName: String,
-    systemPrompt: String,
+    modelNames: List<String>,
+    private val systemPrompt: String,
     tools: List<ToolSpec>
 ) : ChatBackend {
 
+    private val modelNames = modelNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    private val declarations = tools.map(::toDeclaration)
+    private var modelIndex = 0
+
+    /** Name of the Gemini model in use right now. */
+    val currentModel: String get() = modelNames[modelIndex]
+
+    private var model: GenerativeModel = createModel(currentModel)
+
     // [AI][FIREBASE] Gemini prin Firebase AI Logic, fără cheie API în aplicație
-    private val model: GenerativeModel = Firebase.ai(backend = GenerativeBackend.googleAI())
+    private fun createModel(name: String): GenerativeModel = Firebase.ai(backend = GenerativeBackend.googleAI())
         .generativeModel(
-            modelName = modelName,
+            modelName = name,
             systemInstruction = content { text(systemPrompt) },
             // [AI] Uneltele aplicației, descrise pentru Gemini (function calling)
-            tools = listOf(Tool.functionDeclarations(tools.map(::toDeclaration)))
+            tools = listOf(Tool.functionDeclarations(declarations)),
+            // [AI] Un apel blocat (Gemini supraîncărcat) eșuează după 30 s și e reîncercat
+            requestOptions = RequestOptions(timeoutInMillis = REQUEST_TIMEOUT_MILLIS)
         )
 
     /** The Chat object keeps the conversation history (including function calls). */
@@ -54,6 +66,16 @@ class GeminiChatBackend(
 
     override fun rollback() {
         chat = model.startChat(savedHistory.toList())
+    }
+
+    // [AI] Modelul principal e supraîncărcat → trecem pe următorul, păstrând conversația
+    override fun useFallbackModel(): Boolean {
+        if (modelIndex >= modelNames.lastIndex) return false
+        modelIndex++
+        android.util.Log.w("CityGuide", "Switching to backup model $currentModel")
+        model = createModel(currentModel)
+        chat = model.startChat(savedHistory.toList())
+        return true
     }
 
     override fun reset() {
@@ -84,5 +106,9 @@ class GeminiChatBackend(
         param.type == ParamSpec.Type.INTEGER -> Schema.integer(param.description)
         param.type == ParamSpec.Type.NUMBER -> Schema.double(param.description)
         else -> Schema.string(param.description)
+    }
+
+    companion object {
+        private const val REQUEST_TIMEOUT_MILLIS = 30_000L
     }
 }

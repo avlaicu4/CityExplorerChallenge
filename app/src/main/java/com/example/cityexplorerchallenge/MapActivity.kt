@@ -5,6 +5,8 @@ import android.hardware.GeomagneticField
 import android.os.Bundle
 import android.view.View
 import android.view.Window
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -237,10 +239,24 @@ class MapActivity : AppCompatActivity() {
                 mapReady = true
                 lastFix?.let { pushUserToMap(it) }
             }
+
+            // [HARTĂ] Biblioteca Leaflet vine din assets (inclusă în aplicație), nu de pe internet
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val url = request?.url ?: return null
+                if (url.host != MAP_HOST) return null
+                val path = url.path?.removePrefix("/") ?: return null
+                val mime = when {
+                    path.endsWith(".js") -> "application/javascript"
+                    path.endsWith(".css") -> "text/css"
+                    path.endsWith(".png") -> "image/png"
+                    else -> return null
+                }
+                return runCatching { WebResourceResponse(mime, "UTF-8", assets.open(path)) }.getOrNull()
+            }
         }
         // The page is loaded ONCE; afterwards only the user marker moves (no flicker, no reload).
         mapView.loadDataWithBaseURL(
-            "https://city-explorer.local/",
+            "https://$MAP_HOST/",
             buildLeafletMapHtml(challenge),
             "text/html",
             "UTF-8",
@@ -265,12 +281,18 @@ class MapActivity : AppCompatActivity() {
             <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-                <style>html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; }</style>
+                <link rel="stylesheet" href="leaflet/leaflet.css">
+                <script src="leaflet/leaflet.js"></script>
+                <style>
+                    html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; }
+                    #offline { display: none; position: absolute; z-index: 1000; left: 12px; right: 12px; bottom: 12px;
+                        background: #fff3cd; color: #5c4400; padding: 8px 10px; border-radius: 10px;
+                        font: 14px sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+                </style>
             </head>
             <body>
                 <div id="map"></div>
+                <div id="offline">Map tiles need internet. Distance, compass and GPS still work.</div>
                 <script>
                     const target = [${challenge.targetLatitude}, ${challenge.targetLongitude}];
                     const start = [${challenge.userLatitude}, ${challenge.userLongitude}];
@@ -278,7 +300,9 @@ class MapActivity : AppCompatActivity() {
                     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                         maxZoom: 19,
                         attribution: '&copy; OpenStreetMap contributors'
-                    }).addTo(map);
+                    }).addTo(map).on('tileerror', function () {
+                        document.getElementById('offline').style.display = 'block';
+                    });
 
                     L.marker(target).addTo(map).bindPopup('$targetName');
                     L.circle(target, {
@@ -438,4 +462,9 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    companion object {
+        /** Fake host for the map page; requests to it are served from the app's assets. */
+        private const val MAP_HOST = "city-explorer.local"
+    }
 }

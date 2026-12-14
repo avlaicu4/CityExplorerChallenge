@@ -39,6 +39,13 @@ class AiBridgeTest {
         assertTrue(AiErrors.message(Exception("Firebase App Check token is invalid")).contains("debug token"))
         assertTrue(AiErrors.message(Exception("Firebase AI Logic API has not been used in project 123")).contains("AI Logic"))
         assertTrue(AiErrors.message(Exception("RESOURCE_EXHAUSTED: quota")).contains("limit"))
+        assertTrue(AiErrors.isQuota(Exception("You exceeded your current quota, please check your plan")))
+        assertTrue(!AiErrors.isTemporary(Exception("You exceeded your current quota")))
+        val overloaded = Exception("Gemini Developer API is overloaded. Please try again later.")
+        assertTrue(AiErrors.isTemporary(overloaded))
+        assertTrue(AiErrors.message(overloaded).contains("busy"))
+        assertTrue(!AiErrors.isTemporary(Exception("Firebase App Check token is invalid")))
+        assertTrue(AiErrors.isTemporary(Exception("The request failed to complete in the allotted time.")))
         assertTrue(AiErrors.message(RuntimeException("wrap", Exception("Unable to resolve host"))).contains("internet"))
     }
 }

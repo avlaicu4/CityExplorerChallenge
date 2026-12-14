@@ -1,5 +1,8 @@
 package com.example.cityexplorerchallenge.agent
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
@@ -49,6 +52,9 @@ interface ChatBackend {
     fun checkpoint()
     fun rollback()
     fun reset()
+
+    /** Switches to a backup model, keeping the conversation. Returns false if there is none left. */
+    fun useFallbackModel(): Boolean = false
 }
 
 class AgentException(message: String) : Exception(message)
@@ -78,20 +84,12 @@ class ExplorerAgent(
                 if (turn.calls.isEmpty()) {
                     return Reply(turn.text?.trim().orEmpty().ifEmpty { "(no answer)" }, toolsUsed)
                 }
-                // [AI] 2. Gemini a cerut unelte → le rulăm în aplicație
-                val results = turn.calls.map { call ->
+                // [AI] 2. Gemini a cerut unelte → le rulăm în aplicație, în paralel
+                turn.calls.forEach { call ->
                     toolsUsed += call.name
                     onToolCall(call.name)
-                    try {
-                        // A slow tool (GPS fix, OpenStreetMap) must not block the whole conversation.
-                        val output = withTimeoutOrNull(TOOL_TIMEOUT_MILLIS) { toolbox.execute(call.name, call.args) }
-                            ?: throw AgentException("timed out after ${TOOL_TIMEOUT_MILLIS / 1000} s")
-                        ToolResult(call.name, output, isError = false)
-                    } catch (e: Exception) {
-                        // The model sees the error and can recover (e.g. retry with other arguments).
-                        ToolResult(call.name, "Error: ${e.message}", isError = true)
-                    }
                 }
+                val results = runTools(turn.calls)
                 // [AI] 3. Trimitem rezultatele înapoi; repetăm până vine răspunsul final
                 turn = backend.sendToolResults(results)
             }
@@ -104,7 +102,26 @@ class ExplorerAgent(
         }
     }
 
+    /** Runs all tools of one step at the same time (e.g. GPS and profile), so the user waits less. */
+    private suspend fun runTools(calls: List<ToolCall>): List<ToolResult> = coroutineScope {
+        calls.map { call ->
+            async {
+                try {
+                    // A slow tool (GPS fix, OpenStreetMap) must not block the whole conversation.
+                    val output = withTimeoutOrNull(TOOL_TIMEOUT_MILLIS) { toolbox.execute(call.name, call.args) }
+                        ?: throw AgentException("timed out after ${TOOL_TIMEOUT_MILLIS / 1000} s")
+                    ToolResult(call.name, output, isError = false)
+                } catch (e: Exception) {
+                    // The model sees the error and can recover (e.g. retry with other arguments).
+                    ToolResult(call.name, "Error: ${e.message}", isError = true)
+                }
+            }
+        }.awaitAll()
+    }
+
     fun reset() = backend.reset()
+
+    fun useFallbackModel(): Boolean = backend.useFallbackModel()
 
     companion object {
         const val MAX_STEPS = 6
@@ -117,6 +134,8 @@ class ExplorerAgent(
 
             Rules:
             - Always use the tools to get real data. Never invent places, coordinates or statistics.
+            - Be fast: search_nearby_places already uses the GPS, so call it directly (no need for
+              get_user_location first). When you need several tools, request them in the same step.
             - Use search_nearby_places before recommending somewhere. Prefer places the user has not
               completed yet and that fit their stated mood, time and preferences.
             - Only call start_challenge after the user clearly agreed to a specific place; it replaces

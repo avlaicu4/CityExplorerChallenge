@@ -170,6 +170,10 @@ class MainActivity : AppCompatActivity() {
             toast(
                 when {
                     result.fix.isDemo -> "Challenge generated around the DEMO location (no GPS)."
+                    // Food places come only from OpenStreetMap; if it is down there may be none nearby.
+                    preferredCategory != null && result.challenge.category != preferredCategory ->
+                        "No $preferredCategory places found nearby right now (OpenStreetMap may be unavailable), " +
+                            "so this is the best other place."
                     preferredCategory != null -> "Challenge tailored for $preferredCategory."
                     !result.onlinePlacesLoaded -> "Offline: challenge generated from your saved places."
                     else -> "New challenge generated from your location (±${result.fix.accuracyMeters.toInt()} m)."

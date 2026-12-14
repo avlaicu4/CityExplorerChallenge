@@ -55,7 +55,7 @@ class PermissionGate(
         if (tracker.hasPermission()) {
             checkLocationSettings()
         } else {
-            // [GPS] Cerem permisiunile: locație precisă/aproximativă + activitate fizică (pași)
+            // [GPS] Cerem permisiunile: locație precisă/aproximativă + pași
             permissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,

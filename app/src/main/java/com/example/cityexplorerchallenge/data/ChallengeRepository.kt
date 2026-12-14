@@ -21,7 +21,7 @@ class ChallengeRepository(context: Context, private val uid: String) {
     private val prefs = context.applicationContext
         .getSharedPreferences("CityExplorerPrefs_user_$uid", Context.MODE_PRIVATE)
 
-    // ---- Active challenge -------------------------------------------------------------
+    // Active challenge
 
     suspend fun getActiveChallenge(): Challenge? =
         challenges.whereEqualTo("status", Challenge.STATUS_ACTIVE).get().await().documents
@@ -76,7 +76,7 @@ class ChallengeRepository(context: Context, private val uid: String) {
             .awaitWrite()
     }
 
-    // ---- History ----------------------------------------------------------------------
+    //  History
 
     private val historyQuery = challenges.whereIn(
         "status",
@@ -102,7 +102,7 @@ class ChallengeRepository(context: Context, private val uid: String) {
         challenges.document(challengeId).delete().awaitWrite()
     }
 
-    // ---- Journal (CRUD inside the challenge document) ---------------------------------
+    // Journal (CRUD inside the challenge document)
 
     suspend fun saveJournal(challengeId: String, rating: Int, note: String, existing: JournalEntry?) {
         val now = System.currentTimeMillis()
@@ -117,7 +117,7 @@ class ChallengeRepository(context: Context, private val uid: String) {
         challenges.document(challengeId).update(Fs.JOURNAL, FieldValue.delete()).awaitWrite()
     }
 
-    // ---- Anti-repetition + skip counter ----------------------------------------------
+    // Anti-repetition + skip counter
 
     fun getRecentSuggestedPlaceNames(): Set<String> =
         readRecentNames().map { it.lowercase() }.toSet()
@@ -138,7 +138,7 @@ class ChallengeRepository(context: Context, private val uid: String) {
         prefs.edit().putInt(KEY_CONSECUTIVE_SKIPS, 0).apply()
     }
 
-    // ---- Statistics -------------------------------------------------------------------
+    // Statistics
 
     suspend fun stats(): ExplorerStats = ExplorerStats.from(getHistoryItems())
 

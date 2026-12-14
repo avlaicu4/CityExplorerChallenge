@@ -2,6 +2,7 @@ package com.example.cityexplorerchallenge.agent
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -24,6 +25,7 @@ import com.example.cityexplorerchallenge.auth.Session
 import com.example.cityexplorerchallenge.auth.requireLoggedInUserId
 import com.example.cityexplorerchallenge.location.LocationTracker
 import com.example.cityexplorerchallenge.location.PermissionGate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
@@ -59,7 +61,11 @@ class AgentActivity : AppCompatActivity() {
             runOnUiThread { openMapButton.visibility = View.VISIBLE }
         }
         val backend = try {
-            GeminiChatBackend(BuildConfig.GEMINI_MODEL, ExplorerAgent.SYSTEM_PROMPT, tools.definitions())
+            GeminiChatBackend(
+                listOf(BuildConfig.GEMINI_MODEL) + BuildConfig.GEMINI_FALLBACK_MODELS.split(','),
+                ExplorerAgent.SYSTEM_PROMPT,
+                tools.definitions()
+            )
         } catch (e: Exception) {
             null // Firebase not configured
         }
@@ -104,6 +110,9 @@ class AgentActivity : AppCompatActivity() {
     companion object {
         private const val STATUS_IDLE = "Gemini via Firebase AI Logic · uses your real places"
         private const val AGENT_TIMEOUT_MILLIS = 120_000L
+        private const val MAX_ATTEMPTS = 3
+        private const val LOG_TAG = "CityGuide"
+        private const val RETRY_DELAY_MILLIS = 3_000L
 
         private fun progressLabel(tool: String): String = when (tool) {
             "get_user_location" -> "Reading your GPS position…"
@@ -145,7 +154,7 @@ class AgentActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val reply = withTimeout(AGENT_TIMEOUT_MILLIS) {
-                    agent.send(text) { tool -> status.text = progressLabel(tool) }
+                    sendWithRetry(text)
                 }
                 addMessage(ChatMessage(ChatMessage.Role.ASSISTANT, reply.text, toolLabels(reply.toolsUsed)))
             } catch (e: Exception) {
@@ -159,6 +168,37 @@ class AgentActivity : AppCompatActivity() {
                 isWaiting = false
                 sendButton.isEnabled = true
                 status.text = STATUS_IDLE
+            }
+        }
+    }
+
+    /**
+     * [AI] Gemini răspunde uneori "overloaded" (503) sau nu răspunde la timp:
+     * reîncercăm automat de 2 ori, întâi cu un model de rezervă.
+     * A failed turn is rolled back by ExplorerAgent, so the retry starts from a clean conversation.
+     */
+    private suspend fun sendWithRetry(text: String): ExplorerAgent.Reply {
+        var attempt = 1
+        while (true) {
+            try {
+                return agent.send(text) { tool -> status.text = progressLabel(tool) }
+            } catch (e: Exception) {
+                // [AI] În Logcat (filtru "CityGuide") se vede ce a răspuns fiecare model
+                Log.w(LOG_TAG, "Attempt $attempt failed: ${e.javaClass.simpleName}: ${e.message}", e)
+                // [AI] Limita gratuită e pe model → trecem pe modelul de rezervă
+                if (AiErrors.isQuota(e) && agent.useFallbackModel()) {
+                    status.text = "Free Gemini limit reached, trying another model…"
+                    continue
+                }
+                if (attempt >= MAX_ATTEMPTS || !AiErrors.isTemporary(e)) throw e
+                // Prefer another Gemini model (separate capacity); otherwise wait and retry the same one.
+                if (agent.useFallbackModel()) {
+                    status.text = "Gemini is busy, trying another model…"
+                } else {
+                    status.text = "Gemini is busy, retrying ($attempt/${MAX_ATTEMPTS - 1})…"
+                    delay(RETRY_DELAY_MILLIS * attempt)
+                }
+                attempt++
             }
         }
     }

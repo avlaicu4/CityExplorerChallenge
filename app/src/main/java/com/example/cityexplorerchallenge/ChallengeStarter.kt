@@ -46,14 +46,18 @@ class ChallengeStarter(context: Context, userId: String) {
      *  - the user's own saved places (Firestore).
      * The online sources run in parallel and are merged without duplicates.
      */
-    suspend fun nearbyPlaces(fix: LocationFix, radiusMeters: Int = OverpassPlacesClient.DEFAULT_RADIUS_METERS): Pair<List<Place>, Boolean> {
+    suspend fun nearbyPlaces(
+        fix: LocationFix,
+        radiusMeters: Int = OverpassPlacesClient.DEFAULT_RADIUS_METERS,
+        osmBudgetMillis: Long = OSM_BUDGET_MILLIS
+    ): Pair<List<Place>, Boolean> {
         val online: List<Place>? = withContext(Dispatchers.IO) {
             coroutineScope {
                 // [API] Wikipedia și OpenStreetMap sunt întrebate în paralel
                 val wikipedia = async {
                     runCatching { wikipediaClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }.getOrNull()
                 }
-                val budget = if (OverpassPlacesClient.recentlyFailed()) 3_000L else OSM_BUDGET_MILLIS
+                val budget = if (OverpassPlacesClient.recentlyFailed()) 3_000L else osmBudgetMillis
                 // [API] OpenStreetMap are maxim 15 s (3 s dacă a picat recent)
                 val osm = withTimeoutOrNull(budget) {
                     runCatching { placesClient.fetchNearbyPlaces(fix.latitude, fix.longitude, radiusMeters) }.getOrNull()
@@ -95,7 +99,10 @@ class ChallengeStarter(context: Context, userId: String) {
             repository.getHistory(),
             repository.getRecentSuggestedPlaceNames(),
             preferredCategory
-        ) ?: return Result(null, location, online, "No suitable place found.")
+        ) ?: return Result(
+            null, location, online,
+            "No place found farther than ${ChallengeEngine.MIN_DISTANCE_METERS} m. Walk a bit and try again."
+        )
 
         return Result(start(generated), location, online)
     }

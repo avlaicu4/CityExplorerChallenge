@@ -116,7 +116,8 @@ class ExplorerTools(
         val limit = input.optInt("limit", 10).coerceIn(1, 20)
         val category = input.optString("category").takeIf { it in Categories.ALL }
 
-        val (places, online) = starter.nearbyPlaces(fix, radius)
+        // [AI] În chat, OpenStreetMap are doar 6 s: răspunsul vine mai repede, Wikipedia acoperă restul
+        val (places, online) = starter.nearbyPlaces(fix, radius, osmBudgetMillis = CHAT_OSM_BUDGET_MILLIS)
         val completedNames = repository.getHistory()
             .filter { it.status == Challenge.STATUS_COMPLETED }
             .map { it.targetPlaceName.lowercase() }
@@ -198,5 +199,9 @@ class ExplorerTools(
         )
         onChallengeStarted(challenge)
         return JSONObject().put("started", true).put("challenge", challenge.toJson()).toString()
+    }
+
+    companion object {
+        private const val CHAT_OSM_BUDGET_MILLIS = 6_000L
     }
 }

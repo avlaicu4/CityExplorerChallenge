@@ -42,6 +42,12 @@ android {
             "GEMINI_MODEL",
             "\"${localProperties.getProperty("GEMINI_MODEL", "gemini-3.8-flash")}\""
         )
+        // Backup models, tried in order when the main one is overloaded (HTTP 503).
+        buildConfigField(
+            "String",
+            "GEMINI_FALLBACK_MODELS",
+            "\"${localProperties.getProperty("GEMINI_FALLBACK_MODELS", "gemini-3.6-flash,gemini-flash-latest")}\""
+        )
     }
 
     buildFeatures {

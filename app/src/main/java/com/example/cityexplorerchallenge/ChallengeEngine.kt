@@ -1,5 +1,6 @@
 package com.example.cityexplorerchallenge
 
+import com.example.cityexplorerchallenge.location.CompletionRules
 import java.util.Calendar
 
 class ChallengeEngine {
@@ -12,13 +13,19 @@ class ChallengeEngine {
         preferredCategory: String? = null,
         hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     ): Challenge? {
-        if (places.isEmpty()) return null
+        // [ALGORITM] Locurile din zona de validare (150 m) s-ar completa instant, deci le ignorăm
+        val reachablePlaces = places.filter { it.distanceMeters >= MIN_DISTANCE_METERS }
+        if (reachablePlaces.isEmpty()) return null
 
-        val freshPlaces = places.filter { it.name.lowercase() !in recentSuggestedPlaceNames }
-        val candidatePlaces = if (freshPlaces.size >= MIN_FRESH_PLACES_TO_AVOID_REPEATS) {
+        // [ALGORITM] Categoria aleasă de utilizator: dacă există locuri din ea, alegem DOAR dintre ele
+        val inPreferredCategory = reachablePlaces.filter { it.category == preferredCategory }
+        val basePlaces = inPreferredCategory.ifEmpty { reachablePlaces }
+
+        val freshPlaces = basePlaces.filter { it.name.lowercase() !in recentSuggestedPlaceNames }
+        val candidatePlaces = if (freshPlaces.size >= MIN_FRESH_PLACES_TO_AVOID_REPEATS || freshPlaces.isNotEmpty() && inPreferredCategory.isNotEmpty()) {
             freshPlaces
         } else {
-            places
+            basePlaces
         }
         val completed = history.filter { it.status == Challenge.STATUS_COMPLETED }
         val recentlyCompletedNames = completed.take(5).map { it.targetPlaceName.lowercase() }.toSet()
@@ -90,14 +97,6 @@ class ChallengeEngine {
             if (place.isSavedPlace) {
                 score += 20
                 reasons.add("this is one of your saved places")
-            }
-
-            if (place.distanceMeters <= 500) {
-                score += 18
-                reasons.add("very close destination for a quick exploration")
-            } else if (place.distanceMeters <= 1000) {
-                score += 10
-                reasons.add("nearby destination under 1 km")
             }
 
             ScoredPlace(place, score, reasons)
@@ -175,6 +174,9 @@ class ChallengeEngine {
 
     companion object {
         private const val MIN_FRESH_PLACES_TO_AVOID_REPEATS = 3
+
+        /** A challenge must be a real walk: farther than the 150 m completion radius (+50 m margin). */
+        const val MIN_DISTANCE_METERS = CompletionRules.RADIUS_METERS + 50
     }
 
     private data class ScoredPlace(
